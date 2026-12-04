@@ -1,7 +1,7 @@
 {
-  "release": "1.8.4",
+  "release": "1.9.0",
   "application": "Smart TKB Nam Nha Trang",
-  "frontend": "1.8.4",
+  "frontend": "1.9.0",
   "note": "Kiểm tra URL này trên cùng tên miền Production để xác nhận bản mới.",
-  "version": "1.8.4"
+  "version": "1.9.0"
 }

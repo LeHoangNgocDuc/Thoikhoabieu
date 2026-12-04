@@ -1,5 +1,5 @@
 
-import {DAYS,SHIFTS,addDays,monday,dayNumber,schoolWeek,classById,activeVersion,eventsForWeek,conflicts,ppctSequence,effectiveBaseline,parseDate,normalizeSheetData,tutoringForWeek,parseGroups,extraSlotOverlap,parseStreamPattern,progressAt,progressSummary,mathStreamPattern,applyStreamAssignments,recurringDateInWeek,previewMainRevision,previewMainOnce,compareVersions,tutoringForRange,EXTRA_CLASSES} from './core.js';
+import {DAYS,SHIFTS,addDays,monday,dayNumber,schoolWeek,classById,activeVersion,eventsForWeek,conflicts,ppctSequence,effectiveBaseline,parseDate,normalizeSheetData,tutoringForWeek,parseGroups,extraSlotOverlap,parseStreamPattern,progressAt,progressSummary,mathStreamPattern,applyStreamAssignments,recurringDateInWeek,previewMainRevision,previewMainOnce,compareVersions,tutoringForRange,EXTRA_CLASSES,vietnamDate,currentSchoolWeekMonday,suggestNextPpct,detectMissingLessons,detectMissingLessonsForDraft,findTeachingChange,isStructuralMainAction} from './core.js';
 import {extractTeacherSchedule} from './importExcel.js';
 import {SNAPSHOT_KEY,validateSnapshot,snapshotText} from './cache.js';
 import {moveCollision,validateOfficialScope} from './core.js';
@@ -8,12 +8,14 @@ import {collapseTutorDisplay,MOBILE_PERIODS,planMobileWeekCells} from './mobileD
 const $=s=>document.querySelector(s);
 const newRequestId=()=>typeof crypto!=='undefined'&&crypto.randomUUID?crypto.randomUUID():`req-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const FRONTEND_VERSION='1.8.4';
-const COMPATIBLE_API_VERSION='1.8.4';
+const FRONTEND_VERSION='1.9.0';
+const COMPATIBLE_API_VERSION='1.9.0';
 const PENDING_EXTRA_KEY='smart-tkb-extra-pending-v162';
 const getSnapshot=()=>{try{return validateSnapshot(localStorage.getItem(SNAPSHOT_KEY));}catch{return null;}};
 function writeSnapshot(data){try{localStorage.setItem(SNAPSHOT_KEY,snapshotText(data));}catch(e){console.warn('Không lưu được bộ nhớ đệm, ứng dụng vẫn dùng dữ liệu trực tuyến.');}}
-const $state={data:null,mode:'checking',view:'overview',week:monday('2026-11-09'),filterClass:'all',filterShift:'all',filterSubject:'all',filterKind:'all',filterStream:'all',notice:'',edit:null,pendingImport:null,ppctGrade:'7',ppctSubject:'Toán',ppctStream:'all',ppctQuery:'',loggedIn:false,fitWeek:localStorage.getItem('smart-tkb-focus-v14')!=='off',calendarLayout:'week',dayIndex:2,backendConfigured:false,extraServerReady:null,extraServerVersion:'',extraSourceSheet:'',extraSourceTail:'',extraServerError:'',remoteError:'',savingExtra:false,drawerOpen:false,onlyExtra:false,statsClass:'all',statsSubject:'all',statsStream:'all',statsDate:'',statsPeriod:'today',extraList:null,extraListLoading:false,extraListQuery:'',extraGrade:'all',extraLetter:'all',extraPeriod:'week',extraPickerGrade:9,syncDiagnostics:null,extraPending:null,extraDay:'all',extraShift:'all',refreshing:false,sessionStatus:'checking',sessionCode:'',apiVersion:'',authError:'',lastHttpStatus:0,lastApiError:'',lastSyncedAt:'',updateAvailable:false,syncState:'idle',snapshotAt:'',cacheLoginRequired:false,clipboardMain:null,mainServerReady:false,baselineSavingId:''};
+const initialToday=vietnamDate();
+const initialWeek=currentSchoolWeekMonday();
+const $state={data:null,mode:'checking',view:'overview',realToday:initialToday,realWeek:initialWeek,week:initialWeek,filterClass:'all',filterShift:'all',filterSubject:'all',filterKind:'all',filterStream:'all',notice:'',edit:null,pendingImport:null,ppctGrade:'7',ppctSubject:'Toán',ppctStream:'all',ppctQuery:'',baselineFilter:'all',loggedIn:false,fitWeek:localStorage.getItem('smart-tkb-focus-v14')!=='off',calendarLayout:'week',dayIndex:dayNumber(initialToday),backendConfigured:false,extraServerReady:null,extraServerVersion:'',extraSourceSheet:'',extraSourceTail:'',extraServerError:'',remoteError:'',savingExtra:false,savingMain:false,savingOfficial:false,drawerOpen:false,onlyExtra:false,statsClass:'all',statsSubject:'all',statsStream:'all',statsDate:'',statsPeriod:'today',extraList:null,extraListLoading:false,extraListQuery:'',extraGrade:'all',extraLetter:'all',extraPeriod:'week',extraStatusFilter:'all',extraPickerGrade:9,syncDiagnostics:null,extraPending:null,extraDay:'all',extraShift:'all',refreshing:false,sessionStatus:'checking',sessionCode:'',apiVersion:'',authError:'',lastHttpStatus:0,lastApiError:'',lastSyncedAt:'',updateAvailable:false,syncState:'idle',snapshotAt:'',cacheLoginRequired:false,clipboardMain:null,mainServerReady:false,baselineSavingId:'',missingExpanded:false,newWeekAvailable:'',_startupWeekSynced:false};
 const shiftLabel=s=>({S:'Sáng',C:'Chiều',T:'Tối'})[s]||s;
 const dayLabel=n=>DAYS.find(d=>d.n===n)?.label||n;
 const className=id=>classById($state.data,id)?.name||id;
@@ -88,6 +90,8 @@ async function pullGoogle(){
    const err=new Error('Phản hồi Google Sheets thiếu cấu trúc dữ liệu. Không thể thay thế bằng dữ liệu mẫu.');err.code='SHEETS_READ_FAILED';throw err;
  }
  $state.data=normalizeSheetData(j.data);$state.mode='google';$state.loggedIn=true;$state.sessionStatus='authenticated';
+ $state.realToday=vietnamDate();$state.realWeek=currentSchoolWeekMonday(new Date(),$state.data);
+ if(!$state._startupWeekSynced){$state.week=$state.realWeek;$state.dayIndex=dayNumber($state.realToday);$state._startupWeekSynced=true;}
  $state.remoteError='';$state.authError='';$state.extraList=null;$state.lastSyncedAt=new Date().toISOString();$state.snapshotAt=$state.lastSyncedAt;$state.syncState='synced';$state.cacheLoginRequired=false;writeSnapshot($state.data);render();
  // The timetable has already rendered. Capability probing must never block the screen.
  probeExtraServer().then(()=>render()).catch(e=>{console.warn('Lưu dạy thêm chưa sẵn sàng:',e.code||'BACKEND_NOT_READY');render();});
@@ -130,11 +134,25 @@ async function checkPendingExtra(){
   return r;
  }catch(err){$state.extraPending={...pending,error:err.message};return null;}
 }
+function checkWeekRollover(){
+ const nowToday=vietnamDate();
+ const nowWeek=currentSchoolWeekMonday(new Date(),$state.data);
+ if(nowWeek===$state.realWeek)return;
+ const prevReal=$state.realWeek;
+ $state.realToday=nowToday;$state.realWeek=nowWeek;
+ if($state.week===prevReal&&!$state.edit&&!$state.pendingImport){
+  $state.week=nowWeek;$state.dayIndex=dayNumber(nowToday);$state.newWeekAvailable='';
+  notify(`Đã sang tuần học mới (Tuần ${schoolWeek(nowWeek,$state.data?.school_weeks)}).`);
+ }else{
+  $state.newWeekAvailable=nowWeek;render();
+ }
+}
 async function init(){
  // Stale-while-revalidate: render a previously VERIFIED Google Sheets snapshot synchronously.
- // A snapshot is NEVER an authorization credential. All writes require the server's HttpOnly cookie.
+ // LocalStorage cache NEVER decides the startup week: always start on the real Vietnam week.
+ $state.realToday=vietnamDate();$state.realWeek=currentSchoolWeekMonday();$state.week=$state.realWeek;$state.dayIndex=dayNumber($state.realToday);
  const last=getSnapshot();
- if(last){$state.data=normalizeSheetData(last.data);$state.mode='cached';$state.snapshotAt=last.savedAt;$state.syncState='checking';$state.sessionStatus='checking';render();}
+ if(last){$state.data=normalizeSheetData(last.data);$state.realWeek=currentSchoolWeekMonday(new Date(),$state.data);$state.week=$state.realWeek;$state.mode='cached';$state.snapshotAt=last.savedAt;$state.syncState='checking';$state.sessionStatus='checking';render();}
  else {$state.mode='checking';$state.syncState='checking';$state.sessionStatus='checking';render();}
  try{
    const sess=await getSession();
@@ -187,16 +205,18 @@ function drawerTools(){
  const stats=$state.view==='statistics';
  const extraList=$state.view==='extraList';
  const cls=$state.data?.classes||[];
+ const missing=isCalendar&&$state.view!=='extra'?detectMissingLessons($state.data,$state.week):{missing:[],unacknowledgedCount:0};
  return `<div class="drawer-tools"><div class="navtitle">HIỂN THỊ & CÔNG CỤ</div>
  <div class="drawer-connection"><strong>${$state.mode==='google'?'● Đã kết nối Google Sheets':'◌ Đang xem bản lưu'}</strong><small>Web ${FRONTEND_VERSION} · API ${esc($state.apiVersion||'?')}</small>${$state.mode==='cached'?`<small>Đồng bộ: ${esc($state.syncState==='checking'||$state.syncState==='syncing'?'Đang kiểm tra Sheet':$state.authError||'Chưa đồng bộ')}</small>`:''}</div>
- <button class="btn soft full" data-action="refresh-google">↻ Đồng bộ Google Sheets</button><button class="btn soft full" data-action="today">Trở về tuần hiện tại</button>
+ <button class="btn soft full" data-action="refresh-google">↻ Đồng bộ Google Sheets</button><button class="btn ${$state.week!==$state.realWeek?'primary':'soft'} full" data-action="today">Tuần hiện tại (Tuần ${schoolWeek($state.realWeek,$state.data?.school_weeks)})</button>
  ${$state.updateAvailable?'<button class="btn primary full" data-action="refresh-app">Cập nhật ứng dụng</button>':''}
  ${$state.mode==='cached'?`<button class="btn soft full" data-action="${$state.cacheLoginRequired?'show-cache-login':'recheck-session'}">${$state.cacheLoginRequired?'Đăng nhập để đồng bộ':'Kiểm tra lại kết nối'}</button>`:''}
  ${$state.notice?`<div class="drawer-message" role="status">${esc($state.notice)} <button data-action="clear-notice" aria-label="Xóa thông báo">×</button></div>`:''}
  ${$state.extraPending?`<div class="drawer-message">Có yêu cầu Dạy thêm cần xác minh <button class="btn small" data-action="check-pending-extra">Kiểm tra lại</button></div>`:''}
+ ${missing.missing.length?`<div class="drawer-toolset"><strong>⚠ Cảnh báo thiếu tiết (${missing.totalMissing})</strong>${missing.missing.map(m=>{const pos=m.missingPositions[0];return `<div class="drawer-missing-item"><span>${esc(m.message)}</span>${pos?`<small>Vị trí: ${esc(dayLabel(pos.day))} ${esc(shiftLabel(pos.shift))} tiết ${esc(pos.period)}</small>`:''}<div class="drawer-option-grid">${pos?`<button type="button" class="btn small primary" data-action="add-missing-slot" data-class="${esc(m.classId)}" data-subject="${esc(m.subject)}" data-date="${esc(pos.date)}" data-shift="${esc(pos.shift)}" data-period="${esc(pos.period)}">+ Thêm tiết</button>`:''}<button type="button" class="btn small soft" data-action="view-week-history" data-class="${esc(m.classId)}" data-subject="${esc(m.subject)}">Lịch sử</button>${!m.acknowledged?`<button type="button" class="btn small soft" data-action="ack-missing-slot" data-class="${esc(m.classId)}" data-subject="${esc(m.subject)}">Xác nhận hủy</button>`:'<span class="tag">Đã xác nhận</span>'}</div></div>`;}).join('')}</div>`:''}
  ${isCalendar?`<div class="drawer-toolset"><strong>Chế độ lịch</strong><div class="drawer-option-grid"><button class="btn ${$state.calendarLayout==='week'?'primary':'soft'}" data-action="layout-week">Toàn tuần</button><button class="btn ${$state.calendarLayout==='day'?'primary':'soft'}" data-action="layout-day">Theo ngày</button></div><div class="drawer-option-grid">${[['calendar','Chính khóa'],['extra','Dạy thêm'],['overview','Tổng hợp']].map(([id,label])=>`<button class="btn ${$state.view===id?'primary':'soft'}" data-view="${id}">${label}</button>`).join('')}</div><button class="btn soft full" data-action="fit-week">${$state.fitWeek?'Giao diện đầy đủ':'Thu gọn giao diện'}</button><button class="btn soft full" data-action="fullscreen-week">Toàn màn hình</button><button class="btn soft full" data-action="export">Xuất lịch CSV</button><button class="btn soft full" data-action="print">In thời khóa biểu</button></div>`:''}
  ${stats?`<div class="drawer-toolset"><strong>Bộ lọc thống kê</strong><label>Mốc thống kê<select id="drawer-stats-period">${options([['today','Đến hôm nay'],['week','Đến hết tuần'],['hk1','Học kỳ I'],['hk2','Năm học'],['custom','Chọn ngày']],$state.statsPeriod)}</select></label><label>Ngày<input id="drawer-stats-date" type="date" value="${esc($state.statsDate||vietnamToday())}" ${$state.statsPeriod==='custom'?'':'disabled'}></label><label>Lớp<select id="drawer-stats-class">${options([['all','Tất cả lớp'],...cls.map(c=>[c.id,c.name])],$state.statsClass)}</select></label><label>Môn<select id="drawer-stats-subject">${options([['all','Toán và Tin'],['Toán','Toán'],['Tin','Tin']],$state.statsSubject)}</select></label><label>Mạch<select id="drawer-stats-stream">${options([['all','Tất cả mạch'],['ĐS','Đại số'],['HH','Hình học'],['TIN','Tin học']],$state.statsStream)}</select></label><button class="btn soft full" data-action="export-statistics">Xuất thống kê CSV</button></div>`:''}
- ${extraList?`<div class="drawer-toolset"><strong>Lọc danh sách dạy thêm</strong><label>Khối<select id="drawer-extra-grade">${options([['all','Tất cả'],...[6,7,8,9,10,11,12].map(n=>[String(n),'Khối '+n])],$state.extraGrade)}</select></label><label>Lớp<select id="drawer-extra-letter">${options([['all','Tất cả'],['A','A'],['B','B'],['C','C']],$state.extraLetter)}</select></label><label>Thời gian<select id="drawer-extra-period">${options([['week','Theo tuần'],['month','Theo tháng']],$state.extraPeriod)}</select></label><label>Ngày<select id="drawer-extra-day">${options([['all','Cả tuần'],...DAYS.map(d=>[String(d.n),d.label])],$state.extraDay)}</select></label><label>Buổi<select id="drawer-extra-shift">${options([['all','Cả ngày'],['S','Sáng'],['C','Chiều'],['T','Tối']],$state.extraShift)}</select></label><label>Tìm lớp / bài<input id="drawer-extra-list-search" value="${esc($state.extraListQuery)}" placeholder="Nhập từ khóa..."></label></div>`:''}
+ ${extraList?`<div class="drawer-toolset"><strong>Lọc danh sách dạy thêm</strong><label>Khối<select id="drawer-extra-grade">${options([['all','Tất cả'],...[6,7,8,9,10,11,12].map(n=>[String(n),'Khối '+n])],$state.extraGrade)}</select></label><label>Lớp<select id="drawer-extra-letter">${options([['all','Tất cả'],['A','A'],['B','B'],['C','C']],$state.extraLetter)}</select></label><label>Thời gian<select id="drawer-extra-period">${options([['week','Theo tuần'],['month','Theo tháng']],$state.extraPeriod)}</select></label><label>Ngày<select id="drawer-extra-day">${options([['all','Cả tuần'],...DAYS.map(d=>[String(d.n),d.label])],$state.extraDay)}</select></label><label>Buổi<select id="drawer-extra-shift">${options([['all','Cả ngày'],['S','Sáng'],['C','Chiều'],['T','Tối']],$state.extraShift)}</select></label><label>Trạng thái<select id="drawer-extra-status">${options([['all','Tất cả trạng thái'],['DONE','Đã dạy'],['PLANNED','Chưa dạy'],['OFF','Nghỉ'],['MAKEUP','Dạy bù']],$state.extraStatusFilter)}</select></label><label>Tìm lớp / bài<input id="drawer-extra-list-search" value="${esc($state.extraListQuery)}" placeholder="Nhập từ khóa..."></label></div>`:''}
  </div>`;
 }
 function showTop(){
@@ -207,13 +227,17 @@ function showTop(){
  const combined=conflicts(all);
  const err=['extra','overview'].includes($state.view)?combined:conflicts(official);
  const events=['extra','overview'].includes($state.view)?all:official;
- return `<header class="topbar"><div class="mobile-topline"><button class="mobile-menu" data-action="toggle-drawer" aria-label="Mở menu chức năng" aria-expanded="${$state.drawerOpen?'true':'false'}" aria-controls="side-menu">☰</button><button class="mobile-week-arrow" data-action="prev-week" aria-label="Tuần trước">‹</button><strong class="mobile-week-title">Tuần ${schoolWeek($state.week)} · ${fmt($state.week)} – ${fmt(weekEnd())}</strong><button class="mobile-week-arrow" data-action="next-week" aria-label="Tuần sau">›</button><button class="mobile-view-toggle" data-action="cycle-calendar-view" aria-label="Chuyển nhanh Chính khóa, Dạy thêm, Tổng hợp" title="${$state.view==='overview'?'Tổng hợp':$state.view==='calendar'?'Chính khóa':$state.view==='extra'?'Dạy thêm':'Về Thời khóa biểu'}">${$state.view==='calendar'?'CK':$state.view==='extra'?'DT':'▦'}</button></div><button class="top-menu-toggle" data-action="toggle-drawer" aria-label="Mở thanh menu">☰</button><div class="brandmark">TK</div><div class="brandtext"><h1>Smart TKB<span>·</span> Lê Hoàng Ngọc Đức</h1><p>THCS Nam Nha Trang – Phân hiệu Vĩnh Trường</p></div><div class="topright"><span class="pill ${$state.mode==='google'?'good':'muted'}">${$state.mode==='google'?'● Google Sheets':$state.syncState==='login-required'?'🔒 Bản lưu · cần đăng nhập':$state.syncState==='error'?'⚠ Bản lưu · lỗi đồng bộ':'◌ Bản lưu · đang đồng bộ Sheet...'}</span>${$state.updateAvailable?'<button class="btn soft" data-action="refresh-app">Cập nhật ứng dụng</button>':''}<button class="btn ghost" data-action="refresh-google">↻ Tải lại Google Sheets</button><button class="btn ghost" data-action="open-settings">${$state.mode==='google'?'Đã kết nối':'Kết nối Google'}</button></div></header>
+ const missing=$state.view==='extra'?{missing:[],unacknowledgedCount:0}:detectMissingLessons(d,$state.week);
+ const wkNum=schoolWeek($state.week,d?.school_weeks);
+ const offCurrent=$state.week!==$state.realWeek;
+ return `<header class="topbar"><div class="mobile-topline"><button class="mobile-menu ${missing.unacknowledgedCount?'has-alert':''}" data-action="toggle-drawer" aria-label="Mở menu chức năng" aria-expanded="${$state.drawerOpen?'true':'false'}" aria-controls="side-menu">☰${missing.unacknowledgedCount?`<i class="mobile-menu-badge" aria-hidden="true">${missing.unacknowledgedCount}</i>`:''}</button><button class="mobile-week-arrow" data-action="prev-week" aria-label="Tuần trước">‹</button><strong class="mobile-week-title" ${offCurrent?'data-action="today" title="Chạm để về tuần hiện tại"':''}>Tuần ${wkNum} · ${fmt($state.week)}–${fmt(weekEnd())}${offCurrent?' ↺':''}</strong><button class="mobile-week-arrow" data-action="next-week" aria-label="Tuần sau">›</button><button class="mobile-view-toggle" data-action="cycle-calendar-view" aria-label="Chuyển nhanh Chính khóa, Dạy thêm, Tổng hợp" title="${$state.view==='overview'?'Tổng hợp':$state.view==='calendar'?'Chính khóa':$state.view==='extra'?'Dạy thêm':'Về Thời khóa biểu'}">${$state.view==='calendar'?'CK':$state.view==='extra'?'DT':'▦'}</button></div><button class="top-menu-toggle" data-action="toggle-drawer" aria-label="Mở thanh menu">☰</button><div class="brandmark">TK</div><div class="brandtext"><h1>Smart TKB<span>·</span> Lê Hoàng Ngọc Đức</h1><p>THCS Nam Nha Trang – Phân hiệu Vĩnh Trường</p></div><div class="topright"><span class="pill ${$state.mode==='google'?'good':'muted'}">${$state.mode==='google'?'● Google Sheets':$state.syncState==='login-required'?'🔒 Bản lưu · cần đăng nhập':$state.syncState==='error'?'⚠ Bản lưu · lỗi đồng bộ':'◌ Bản lưu · đang đồng bộ Sheet...'}</span>${$state.updateAvailable?'<button class="btn soft" data-action="refresh-app">Cập nhật ứng dụng</button>':''}<button class="btn ghost" data-action="refresh-google">↻ Tải lại Google Sheets</button><button class="btn ghost" data-action="open-settings">${$state.mode==='google'?'Đã kết nối':'Kết nối Google'}</button></div></header>
  <div class="shell">${$state.drawerOpen?'<button class="drawer-scrim" data-action="close-drawer" aria-label="Đóng bộ lọc"></button>':''}<aside class="sidebar ${$state.drawerOpen?'drawer-open':''}" id="side-menu"><div class="side-mobilehead"><strong>☰ Lê Hoàng Ngọc Đức</strong><button class="icon-btn" data-action="close-drawer">×</button></div><div class="navtitle">QUẢN LÝ GIẢNG DẠY</div>
  ${[['overview','▦','Thời khóa biểu 7 ngày'],['calendar','◫','Dạy chính thức & Tăng vượt'],['extra','◈','Dạy thêm · Ngoài PPCT'],['extraList','☷','Danh sách dạy thêm'],['overview','◫','TKB đầy đủ'],['statistics','▥','Thống kê tiến độ'],['progress','◷','PPCT & tiến độ'],['versions','⇄','Phiên bản TKB'],['settings','⚙','Cấu hình & dữ liệu']].map(([k,icon,label])=>`<button class="navitem ${$state.view===k?'selected':''}" data-view="${k}"><span class="navicon">${icon}</span>${label}</button>`).join('')}
  ${drawerTools()}${sideFilters()}<div class="sidefooter"><div class="stat-label">Năm học 2026 – 2027</div><div class="stat-desc">7 lớp chính khóa · 7 ngày/tuần<br>Sáng 5 tiết · Chiều 5 tiết · Tối 2 suất</div></div></aside><main class="content">${$state.notice?`<div class="notice">${esc($state.notice)}<button data-action="clear-notice">×</button></div>`:''}
+ ${$state.newWeekAvailable&&!$state.edit?`<div class="new-week-banner" role="status"><span>📅 Đã bước sang tuần thực tế mới (Tuần ${schoolWeek($state.newWeekAvailable,d?.school_weeks)} · ${fmt($state.newWeekAvailable)}).</span><button class="btn small primary" data-action="today">Chuyển sang tuần hiện tại</button></div>`:''}
  ${$state.mode==='cached'?`<div class="cache-notice" role="status"><strong>📋 Đang xem bản lưu gần nhất (${esc($state.snapshotAt?new Date($state.snapshotAt).toLocaleString('vi-VN'):'không rõ')})</strong> · ${esc($state.syncState==='checking'||$state.syncState==='syncing'?'Đang kiểm tra và đồng bộ Sheet...':$state.authError||'Chưa đồng bộ được')} <button class="btn soft" data-action="${$state.cacheLoginRequired?'show-cache-login':'recheck-session'}">${$state.cacheLoginRequired?'Đăng nhập để đồng bộ':'Thử lại'}</button></div>`:''}
  ${$state.extraPending?`<div class="pending-sync"><strong>⚠ Có yêu cầu dạy thêm cần xác minh</strong><span>${esc($state.extraPending.requestId)} · ${esc($state.extraPending.status?.state||$state.extraPending.error||'Đang kiểm tra')}</span><button data-action="check-pending-extra" class="btn soft">Kiểm tra lại</button></div>`:''}
- ${['calendar','extra','overview'].includes($state.view)?calendarPage(events,err):$state.view==='extraList'?extraListPage():$state.view==='statistics'?statisticsPage():$state.view==='progress'?progressPage():$state.view==='versions'?versionsPage():settingsPage()}
+ ${['calendar','extra','overview'].includes($state.view)?calendarPage(events,err,missing):$state.view==='extraList'?extraListPage():$state.view==='statistics'?statisticsPage():$state.view==='progress'?progressPage():$state.view==='versions'?versionsPage():settingsPage()}
  </main></div>`;
 }
 function dayBoard(events,conflictKeys,page){
@@ -231,8 +255,9 @@ function dayBoard(events,conflictKeys,page){
   const label=firstSpan?(slot.shift==='T'?'Tối · Ca dạy':`${shiftLabel(slot.shift)} · Tiết ${slot.period}–${firstSpan.periodEnd}`):extra&&!main&&slot.shift==='T'?'Tối · Ca dạy':`${shiftLabel(slot.shift)} · ${slot.shift==='T'?'Ca dạy':'Tiết '+slot.period}`;
   return `<button class="day-event ${matches.length?'has-events':''} ${conflict?'day-conflict':''}" data-action="open-cell" data-date="${date}" data-shift="${slot.shift}" data-period="${slot.period}" data-editor="${editor}"><span class="day-time">${label}</span><span class="day-contents">${matches.length?matches.map(x=>{
    const names=x.kind==='EXTRA'?parseGroups(x.groups).map(className).join(' · '):className(x.classId);
-   return `<span class="day-entry ${x.kind==='EXTRA'?'day-extra-entry':''}" style="${styleFor(x.kind==='EXTRA'?parseGroups(x.groups)[0]:x.classId)}"><b>${esc(names||'Dạy thêm')}</b><small>${esc(x.kind==='EXTRA'?`${x.subject}${x.startTime?' · '+x.startTime+(x.endTime?'–'+x.endTime:''):''}`:`${x.subject} ${x.stream||''} · PPCT ${x.ppct?.period||'—'}`)}</small>${x.kind==='EXTRA'&&(x.lessonTitle||x.notes)?`<small>${esc(x.lessonTitle||x.notes)}</small>`:x.kind!=='EXTRA'&&x.ppct?.title?`<small>${esc(x.ppct.title)}</small>`:''}</span>`;
-  }).join(''):'<span class="day-empty">+ Chưa có lịch · Chạm để thêm</span>'}</span></button>`;
+   const badge=x.kind==='EXTRA'?'':x.status==='OFF'?' · NGHỈ':x.status==='DONE'?' · Đã dạy':x.kind==='MAKEUP'?' · Dạy bù':'';
+   return `<span class="day-entry ${x.kind==='EXTRA'?'day-extra-entry':''} ${x.status==='OFF'?'off':''}" style="${styleFor(x.kind==='EXTRA'?parseGroups(x.groups)[0]:x.classId)}"><b>${esc(names||'Dạy thêm')}${esc(badge)}</b><small>${esc(x.kind==='EXTRA'?`${x.subject}${x.startTime?' · '+x.startTime+(x.endTime?'–'+x.endTime:''):''}`:`${x.subject} ${x.stream||''} · PPCT ${x.ppct?.period||'—'}`)}</small>${x.kind==='EXTRA'&&(x.lessonTitle||x.notes)?`<small>${esc(x.lessonTitle||x.notes)}</small>`:x.kind!=='EXTRA'&&x.ppct?.title?`<small>${esc(x.ppct.title)}</small>`:''}</span>`;
+  }).join(''):'<span class="day-empty">Chưa có lịch · Chạm để thêm</span>'}</span></button>`;
  }).filter(Boolean).join('');
  return `<div class="day-board"><div class="day-switch"><button data-action="prev-day" aria-label="Ngày trước">‹</button><strong>${dayLabel(day)} · ${fmt(date)}</strong><button data-action="next-day" aria-label="Ngày sau">›</button></div><div class="day-chips">${DAYS.map(d=>`<button type="button" data-action="select-day" data-day="${d.n}" class="${d.n===day?'selected':''}">${d.n===8?'CN':`T${d.n}`}<small>${fmt(addDays($state.week,d.n-2))}</small></button>`).join('')}</div><div class="day-events">${cards}</div></div>`;
 }
@@ -249,21 +274,23 @@ function mobileWeekBoard(rawEvents,conflictKeys,page,allOfficial,allExtras){
   const ex=allExtras.some(e=>e.date===date&&e.shift===shift&&Number(e.period)===period);
   const editor=page==='extra'?'extra':page==='calendar'?'official':main?'official':ex?'extra':'choose';
   const conflict=conflictKeys.has(`${date}|${shift}|${period}`)||shown.length>1;
-  const aria=shown.length?shown.map(e=>e.kind==='EXTRA'?`Dạy thêm ${parseGroups(e.groups).map(className).join(', ')}`:`${e.subject} ${className(e.classId)} ${e.stream||''} tiết PPCT ${e.ppct?.period||''}`).join('; '):'Chưa có lịch';
+  const aria=shown.length?shown.map(e=>e.kind==='EXTRA'?`Dạy thêm ${parseGroups(e.groups).map(className).join(', ')}`:`${e.subject} ${className(e.classId)} ${e.stream||''} tiết PPCT ${e.ppct?.period||''}${e.status==='OFF'?' (Nghỉ)':e.status==='DONE'?' (Đã dạy)':''}`).join('; '):'Chưa có lịch';
   const body=shown.map(e=>{
    const names=e.kind==='EXTRA'?parseGroups(e.groups).map(className).join(' + '):className(e.classId);
-   const detail=e.kind==='EXTRA'?'':`${e.subject==='Toán'?e.stream||'Toán':'TIN'}${e.ppct?.period?'·T'+e.ppct.period:''}`;
-   return `<span class="mw-lesson ${e.kind==='EXTRA'?'mw-tutor':'mw-official'}" style="${styleFor(e.kind==='EXTRA'?(parseGroups(e.groups)[0]||'extra'):e.classId)}"><b>${esc(names||'Dạy thêm')}</b>${detail?`<small>${esc(detail)}</small>`:''}</span>`;
+   const statusMark=e.status==='OFF'?'NGHỈ':e.status==='DONE'?'✓':e.kind==='MAKEUP'?'Bù':'';
+   const detail=e.kind==='EXTRA'?(e.status==='OFF'?'NGHỈ':e.status==='DONE'?'✓':''):`${e.subject==='Toán'?e.stream||'Toán':'TIN'}${e.ppct?.period?'·T'+e.ppct.period:''}${statusMark?' '+statusMark:''}`;
+   const statusCls=e.status==='OFF'?'mw-off':e.status==='DONE'?'mw-done':e.kind==='MAKEUP'?'mw-makeup':'';
+   return `<span class="mw-lesson ${e.kind==='EXTRA'?'mw-tutor':'mw-official'} ${statusCls}" style="${styleFor(e.kind==='EXTRA'?(parseGroups(e.groups)[0]||'extra'):e.classId)}"><b>${esc(names||'Dạy thêm')}</b>${detail?`<small>${esc(detail)}</small>`:''}</span>`;
   }).join('');
   return `<button type="button" class="mw-slot ${shown.length?'mw-filled':''} ${conflict?'mw-conflict':''} ${span===2?'mw-spanned':''} ${row===7||row===12?'mw-shift-break':''}" style="grid-column:${col};grid-row:${row} / span ${span}" role="gridcell" data-action="open-cell" data-editor="${editor}" data-date="${date}" data-shift="${shift}" data-period="${period}" aria-label="${esc(date+' '+shift+period+': '+aria)}" title="${esc(aria)}">${body}</button>`;
  }).join('');
  return `<div class="mobile-week-board" role="grid" aria-label="Thời khóa biểu đủ bảy ngày, năm tiết sáng, năm tiết chiều và hai ca tối"><div class="mw-corner" style="grid-column:1;grid-row:1">Ca</div>${headers}${labels}${slots}</div>`;
 }
 
-function calendarPage(events,error){
+function calendarPage(events,error,missing){
  const page=$state.view,extraMode=page==='extra',overview=page==='overview';
  const heading=extraMode?'Lịch dạy thêm':overview?'Thời khóa biểu Thầy Đức · 7 ngày':'Thời khóa biểu chính khóa';
- const version=activeVersion($state.data,$state.week);
+ const missingInfo=missing||detectMissingLessons($state.data,$state.week);
  const filtered=events.filter(e=>{
   const matchesClass=$state.filterClass==='all'||($state.filterClass===e.classId)||(e.kind==='EXTRA'&&parseGroups(e.groups).includes($state.filterClass));
   return matchesClass&&($state.filterShift==='all'||$state.filterShift===e.shift)&&($state.filterSubject==='all'||$state.filterSubject===e.subject)&&($state.filterStream==='all'||e.subject==='Tin'||e.kind==='EXTRA'||e.stream===$state.filterStream);
@@ -273,8 +300,8 @@ function calendarPage(events,error){
  const allOfficial=eventsForWeek($state.data,$state.week).filter(e=>e.kind!=='EXTRA');
  const allExtras=tutoringForWeek($state.data,$state.week);
  const conflictKeys=new Set(error.map(c=>c.key));
- const occupied=events.filter(e=>e.status!=='OFF'&&(!extraMode||e.kind==='EXTRA')).length;
- const completed=events.filter(e=>e.status==='DONE'&&(!extraMode||e.kind==='EXTRA')).length;
+ const wkNum=schoolWeek($state.week,$state.data?.school_weeks);
+ const offCurrent=$state.week!==$state.realWeek;
  const renderCell=(day,s,p)=>{
   const date=addDays($state.week,day-2);
   const shown=displayEvents.filter(e=>e.date===date&&e.shift===s&&Number(e.period)===p&&(!extraMode||!$state.onlyExtra||e.kind==='EXTRA'));
@@ -289,22 +316,24 @@ function calendarPage(events,error){
   const hint=shown.map(e=>e.kind==='EXTRA'?`${e.subject}: ${parseGroups(e.groups).map(className).join(' + ')}`:`${e.subject} ${className(e.classId)} (${e.stream||''})`).join(' | ')||'Nhấn để thêm hoặc điều chỉnh';
   return `<td ${merge?'rowspan="2" class="extra-merged-cell"':''}><button class="cell ${shown.length?'filled':''} ${conflict?'conflict':''}" data-action="open-cell" data-editor="${editor}" data-date="${date}" data-shift="${s}" data-period="${p}" title="${esc(hint)}">
     ${shown.map(e=>{const groupNames=parseGroups(e.groups);const short=e.kind==='EXTRA'?groupNames.map(className).join(' · '):className(e.classId);const colors=styleFor(e.kind==='EXTRA'?(groupNames[0]||'extra'):e.classId);
-     return `<span class="lesson ${e.kind==='EXTRA'?'tutor':e.subject==='Toán'?'math':'ict'} ${e.status==='OFF'?'off':''} ${extraMode&&e.kind!=='EXTRA'?'official-muted':''}" style="${colors}">
+     const statusPrefix=e.status==='OFF'?'NGHỈ · ':e.status==='DONE'?'✓ Đã dạy · ':e.kind==='MAKEUP'?'Dạy bù · ':'';
+     return `<span class="lesson ${e.kind==='EXTRA'?'tutor':e.subject==='Toán'?'math':'ict'} ${e.status==='OFF'?'off':e.status==='DONE'?'done':''} ${extraMode&&e.kind!=='EXTRA'?'official-muted':''}" style="${colors}">
      <span class="lesson-name lesson-full">${esc(e.subject)} · ${esc(e.kind==='EXTRA'?groupNames.map(className).join(' + '):className(e.classId))}</span>
      <span class="lesson-name lesson-short">${esc(short)}</span>
-     <span class="lesson-sub lesson-sub-full">${e.kind==='EXTRA'?`<b>${esc(e.subject)}</b>${e.startTime?' · '+esc(e.startTime):''}`:`<b>${esc(e.stream||'')}</b> · ${e.status==='OFF'?'NGHỈ · ':''}${e.ppct?`PPCT ${esc(e.ppct.period)}`:'Chưa gán PPCT'}`}</span><span class="lesson-sub lesson-sub-mobile">${e.kind==='EXTRA'?`${esc(e.subject)}`:`${esc(e.stream||'')} · ${e.ppct?`T${esc(e.ppct.period)}`:'—'}`}</span>
+     <span class="lesson-sub lesson-sub-full">${e.kind==='EXTRA'?`<b>${esc(e.subject)}</b>${e.startTime?' · '+esc(e.startTime):''}`:`<b>${esc(e.stream||'')}</b> · ${statusPrefix}${e.ppct?`PPCT ${esc(e.ppct.period)}`:'Chưa gán PPCT'}`}</span><span class="lesson-sub lesson-sub-mobile">${e.kind==='EXTRA'?`${esc(e.subject)}`:`${esc(e.stream||'')} · ${e.ppct?`T${esc(e.ppct.period)}`:'—'}`}</span>
      ${e.kind==='EXTRA'&&(e.lessonTitle||e.notes)?`<span class="lesson-title">${esc(e.lessonTitle||e.notes)}</span>`:e.ppct?.title?`<span class="lesson-title">${esc(e.ppct.title)}</span>`:''}</span>`;
     }).join('')||'<span class="addmark">+</span>'}
     ${conflict?'<span class="alert-dot" title="Cần kiểm tra lịch trùng">!</span>':''}</button></td>`;
  };
- return `<div class="pagehead"><div><div class="eyebrow">SMART TKB V1.8.0 · LÊ HOÀNG NGỌC ĐỨC</div><h2>${heading}</h2><p>${extraMode?'Dạy thêm (ngoài PPCT) hoàn toàn độc lập với chính khóa và Tăng vượt. Mỗi suất có thể chọn nhiều lớp hoặc nhóm tự đặt tên.':overview?'Xem cả chính khóa và dạy thêm nhưng lưu dữ liệu hoàn toàn riêng biệt.':'Chính khóa theo phiên bản TKB; nghỉ/dạy bù theo PPCT từng lớp.'}</p></div><div class="actions"><button class="btn soft" data-action="print">⎙ In</button><button class="btn primary" data-action="export">↓ Xuất CSV</button></div></div>
+ return `<div class="pagehead"><div><div class="eyebrow">SMART TKB V1.9.0 · LÊ HOÀNG NGỌC ĐỨC</div><h2>${heading}</h2><p>${extraMode?'Dạy thêm (ngoài PPCT) hoàn toàn độc lập với chính khóa và Tăng vượt. Lịch lặp tự động hiển thị hàng tuần.':overview?'Xem cả chính khóa và dạy thêm nhưng lưu dữ liệu hoàn toàn riêng biệt.':'Chính khóa theo phiên bản TKB; nghỉ/dạy bù theo PPCT từng lớp.'}</p></div><div class="actions"><button class="btn soft" data-action="print">⎙ In</button><button class="btn primary" data-action="export">↓ Xuất CSV</button></div></div>
 
- <!-- V1.8: summary counters are exclusively on the Statistics page. -->
- <section class="panel"><div class="weekbar"><button class="menu-toggle" data-action="toggle-drawer" aria-label="Mở danh mục và bộ lọc">☰<small>Bộ lọc</small></button><div class="weekchange"><button class="arrow" data-action="prev-week">‹</button><div><strong>Tuần ${schoolWeek($state.week)} · ${fmt($state.week)} – ${fmt(weekEnd())}</strong><span>Đầy đủ 7 ngày · Sáng 1–5 · Chiều 1–5 · Tối 1–2</span><em class="teacher-byline">GV: Lê Hoàng Ngọc Đức</em></div><button class="arrow" data-action="next-week">›</button></div><div class="weektools"><button class="btn soft" data-action="today">Tuần hiện tại</button><button class="btn fit-toggle" data-action="fit-week">${$state.fitWeek?'▣ Mở giao diện đầy đủ':'▣ Xem vừa màn hình'}</button><button class="btn soft" data-action="fullscreen-week">⛶ Toàn màn hình</button></div></div>
+ <!-- V1.9: summary counters live on Statistics; calendar shows real-week status & missing-lesson alerts. -->
+ <section class="panel"><div class="weekbar"><button class="menu-toggle" data-action="toggle-drawer" aria-label="Mở danh mục và bộ lọc">☰<small>Bộ lọc</small></button><div class="weekchange"><button class="arrow" data-action="prev-week">‹</button><div><strong>Tuần ${wkNum} · ${fmt($state.week)} – ${fmt(weekEnd())}${offCurrent?'':' · Hiện tại'}</strong><span>Đầy đủ 7 ngày · Sáng 1–5 · Chiều 1–5 · Tối 1–2</span><em class="teacher-byline">GV: Lê Hoàng Ngọc Đức</em></div><button class="arrow" data-action="next-week">›</button></div><div class="weektools"><button class="btn ${offCurrent?'primary':'soft'}" data-action="today">Tuần hiện tại</button><button class="btn fit-toggle" data-action="fit-week">${$state.fitWeek?'▣ Mở giao diện đầy đủ':'▣ Xem vừa màn hình'}</button><button class="btn soft" data-action="fullscreen-week">⛶ Toàn màn hình</button></div></div>
  <div class="view-layout-toolbar"><div class="layout-choice" role="group" aria-label="Cách xem lịch"><button type="button" data-action="layout-week" class="layout-button ${$state.calendarLayout==='week'?'on':''}">▦ Toàn tuần</button><button type="button" data-action="layout-day" class="layout-button ${$state.calendarLayout==='day'?'on':''}">☷ Theo ngày</button></div><span class="layout-info">Chạm ô để xem chi tiết · ${$state.mode==='google'?'Đã kết nối Sheets':'Bản lưu đã xác thực · chỉ xem'}</span><span class="release-label" title="Phiên bản đang chạy trên trình duyệt và Vercel API">Web ${FRONTEND_VERSION} · API ${esc($state.apiVersion||'?')}</span></div><div class="week-view-tabs"><button data-view="calendar" class="week-tab ${page==='calendar'?'active':''}">Chính khóa</button><button data-view="extra" class="week-tab ${page==='extra'?'active':''}">Dạy thêm</button><button data-view="overview" class="week-tab ${page==='overview'?'active':''}">Tổng hợp</button></div>
  
  ${page==='calendar'?'<button class="btn soft compact-full-toggle" data-view="overview">▣ Xem TKB đầy đủ (cả dạy thêm)</button>':page==='extra'?`<div class="extra-hint">Dạy thêm lưu riêng · <button type="button" class="btn soft" data-action="open-extra-list">☷ Danh sách đã lưu</button></div>${$state.mode==='google'&&$state.extraServerReady===false?`<div class="extra-server-alert"><strong>Chưa thể lưu dạy thêm:</strong> ${esc($state.extraServerError)} <button class="btn soft" data-action="probe-extra">Kiểm tra lại</button></div>`:''}`:''}
  ${$state.clipboardMain&&page!=='extra'?`<div class="main-clipboard"><strong>📋 Đã sao chép: ${esc($state.clipboardMain.subject)} ${esc(className($state.clipboardMain.classId))}</strong><span>Chạm ô đích, chọn “Dán tiết đã sao chép”.</span><button class="btn soft" data-action="cancel-copy-main">Hủy sao chép</button></div>`:''}
+ ${!extraMode&&missingInfo.missing.length?`<div class="missing-lessons-alert" role="region" aria-label="Cảnh báo thiếu tiết trên TKB"><div class="missing-alert-head"><strong>⚠ Cảnh báo thiếu tiết trên TKB (Tuần ${missingInfo.week}: thiếu ${missingInfo.totalMissing} tiết)</strong><button type="button" class="btn small soft" data-action="toggle-missing-positions">${$state.missingExpanded?'Ẩn vị trí thiếu':'Xem vị trí thiếu'}</button></div><div class="missing-alert-list">${missingInfo.missing.map(m=>{const pos=m.missingPositions[0];return `<div class="missing-item"><div><strong>${esc(m.message)}</strong><small>TKB kế hoạch: ${m.expected} tiết · Hiện xếp: ${m.actual} tiết${m.acknowledged?' · Đã xác nhận hủy theo kế hoạch':''}</small>${$state.missingExpanded&&m.missingPositions.length?`<div class="missing-positions">${m.missingPositions.map(p=>`<span class="tag">${esc(dayLabel(p.day))} (${fmt(p.date)}) · ${esc(shiftLabel(p.shift))} tiết ${p.period}</span>`).join(' ')}</div>`:''}</div><div class="missing-item-actions">${pos?`<button type="button" class="btn small primary" data-action="add-missing-slot" data-class="${esc(m.classId)}" data-subject="${esc(m.subject)}" data-date="${esc(pos.date)}" data-shift="${esc(pos.shift)}" data-period="${esc(pos.period)}">＋ Thêm tiết</button>`:''}<button type="button" class="btn small soft" data-action="view-week-history" data-class="${esc(m.classId)}" data-subject="${esc(m.subject)}">Xem lịch sử</button>${!m.acknowledged?`<button type="button" class="btn small soft" data-action="ack-missing-slot" data-class="${esc(m.classId)}" data-subject="${esc(m.subject)}">Xác nhận hủy theo kế hoạch</button>`:''}</div></div>`;}).join('')}</div></div>`:''}
  ${error.length?`<details class="warning compact-warning"><summary>⚠ Có ${error.length} vị trí trùng lịch (chọn đúng tiết để sửa, xóa hoặc sao chép)</summary>
  ${error.map(c=>{const e=c.items[0];return `<div class="conflict-resolve"><strong>${fmt(e.date)} ${shiftLabel(e.shift)} tiết ${e.period}</strong><div class="conflict-options">${c.items.map(x=>`<div>${esc(x.kind==='EXTRA'?'Dạy thêm '+parseGroups(x.groups).join(', '):x.subject+' '+className(x.classId)+' '+(x.stream||''))} ${x.kind==='MAIN'?`<button class="btn soft" data-action="start-move" data-id="${esc(x.id)}" data-date="${esc(x.date)}">Sửa</button> <button class="btn danger" data-action="start-delete-main" data-id="${esc(x.id)}" data-date="${esc(x.date)}">Xóa</button> <button class="btn soft" data-action="copy-main" data-id="${esc(x.id)}" data-date="${esc(x.date)}">Sao chép</button>`:'<span class="caption">Sửa trong Dạy thêm</span>'}</div>`).join('')}</div></div>`}).join('')}</details>`:''}
  ${mobileWeekBoard(filtered,conflictKeys,page,allOfficial,allExtras)}
@@ -327,11 +356,13 @@ function extraListPage(){
   if(letter!=='all'&&!groups.some(g=>new RegExp('^(?:6|7|8|9|10|11|12)'+letter+'$','i').test(g)))return false;
   if($state.extraDay!=='all'&&String(dayNumber(x.date))!==$state.extraDay)return false;
   if($state.extraShift!=='all'&&x.shift!==$state.extraShift)return false;
+  if($state.extraStatusFilter!=='all'&&(x.status||'PLANNED')!==$state.extraStatusFilter)return false;
   const q=String($state.extraListQuery||'').toLocaleLowerCase('vi');
   return !q||[x.subject,x.lessonTitle,x.notes,x.date,shiftLabel(x.shift),...groups].join(' ').toLocaleLowerCase('vi').includes(q);
  };
- const filtered=all.filter(predicate),monthCount=monthly.length,monthDone=monthly.filter(x=>x.status==='DONE').length;
- const filteredCount=filtered.length;
+ const filtered=all.filter(predicate);
+ const countBy=list=>({total:list.length,done:list.filter(x=>x.status==='DONE').length,planned:list.filter(x=>(x.status||'PLANNED')==='PLANNED').length,off:list.filter(x=>x.status==='OFF').length,makeup:list.filter(x=>x.status==='MAKEUP').length});
+ const periodCounts=countBy(all),monthCounts=countBy(monthly);
  const cards=filtered.map(x=>{
   const groupNames=parseGroups(x.groups).map(className);
   const classLabel=groupNames.join(' · '),grade=Number(groupNames[0]?.match(/^\d{1,2}/)?.[0])||0;
@@ -347,82 +378,85 @@ function extraListPage(){
     <div class="extra-card-actions"><button class="btn soft" data-action="open-saved-extra" data-date="${date}" data-shift="${esc(x.shift)}" data-period="${esc(x.period)}">✎ Sửa</button><button class="btn soft" data-action="clone-extra-next" data-date="${date}" data-id="${code}">⧉ Tuần sau</button><button class="btn danger" data-action="remove-extra-card" data-date="${date}" data-id="${code}">Xóa</button></div>
    </article>`;
  }).join('');
- return `<div class="pagehead"><div><div class="eyebrow">SMART TKB · DẠY THÊM NGOÀI PPCT</div><h2>Danh sách ca dạy thêm</h2><p>21 lớp mặc định 6A–12C · hiển thị lịch lặp theo ngày thực tế · không tác động PPCT chính khóa.</p></div><div class="actions"><button class="btn soft" data-view="extra">▦ Lịch tuần</button><button class="btn primary" data-action="refresh-extra-list">↻ Đồng bộ Google Sheets</button></div></div>
- <section class="panel extras-list"><div class="extra-dashboard"><div><small>Ca dạy trong tháng ${esc(month)}</small><strong>${monthCount}</strong></div><div><small>Đã hoàn thành trong tháng</small><strong>${monthDone}</strong></div><div><small>Ca theo bộ lọc</small><strong>${filteredCount}</strong></div></div>
+ return `<div class="pagehead"><div><div class="eyebrow">SMART TKB V1.9.0 · DẠY THÊM NGOÀI PPCT</div><h2>Danh sách ca dạy thêm</h2><p>21 lớp mặc định 6A–12C · tự duy trì lịch lặp hàng tuần · không tác động PPCT chính khóa.</p></div><div class="actions"><button class="btn soft" data-view="extra">▦ Lịch tuần</button><button class="btn primary" data-action="refresh-extra-list">↻ Đồng bộ Google Sheets</button></div></div>
+ <section class="panel extras-list"><div class="extra-dashboard"><div><small>Tháng ${esc(month)} (tổng)</small><strong>${monthCounts.total}</strong></div><div><small>Đã dạy (${$state.extraPeriod==='month'?'tháng':'tuần'})</small><strong>${periodCounts.done}</strong></div><div><small>Chưa dạy</small><strong>${periodCounts.planned}</strong></div><div><small>Nghỉ</small><strong>${periodCounts.off}</strong></div><div><small>Dạy bù</small><strong>${periodCounts.makeup}</strong></div></div>
  <div class="extra-filter-bar" aria-label="Lọc theo khối">${[['all','Tất cả'],...[6,7,8,9,10,11,12].map(g=>[String(g),'Khối '+g])].map(([id,label])=>`<button class="btn ${$state.extraGrade===id?'primary':'soft'}" data-extra-grade="${id}">${label}</button>`).join('')}</div>
  <div class="extra-filter-bar" aria-label="Lọc theo lớp">${['all','A','B','C'].map(id=>`<button class="btn ${$state.extraLetter===id?'primary':'soft'}" data-extra-letter="${id}">${id==='all'?'Tất cả lớp':'Lớp '+id}</button>`).join('')}</div>
- <div class="extra-list-toolbar"><label>Thời gian<select id="extra-period">${options([['week','Theo tuần '+schoolWeek($state.week)],['month','Theo tháng '+month]],$state.extraPeriod)}</select></label><label>Ngày<select id="extra-day">${options([['all','Cả tuần'],...DAYS.map(d=>[String(d.n),d.label])],$state.extraDay)}</select></label><label>Buổi<select id="extra-shift">${options([['all','Cả ngày'],['S','Sáng'],['C','Chiều'],['T','Tối']],$state.extraShift)}</select></label><label>Tìm kiếm<input id="extra-list-search" value="${esc($state.extraListQuery)}" placeholder="Tên lớp, nội dung"></label></div>
+ <div class="extra-list-toolbar"><label>Thời gian<select id="extra-period">${options([['week','Theo tuần '+schoolWeek($state.week,$state.data?.school_weeks)],['month','Theo tháng '+month]],$state.extraPeriod)}</select></label><label>Ngày<select id="extra-day">${options([['all','Cả tuần'],...DAYS.map(d=>[String(d.n),d.label])],$state.extraDay)}</select></label><label>Buổi<select id="extra-shift">${options([['all','Cả ngày'],['S','Sáng'],['C','Chiều'],['T','Tối']],$state.extraShift)}</select></label><label>Trạng thái<select id="extra-status-filter">${options([['all','Tất cả'],['DONE','Đã dạy'],['PLANNED','Chưa dạy'],['OFF','Nghỉ'],['MAKEUP','Bù']],$state.extraStatusFilter)}</select></label><label>Tìm kiếm<input id="extra-list-search" value="${esc($state.extraListQuery)}" placeholder="Tên lớp, nội dung"></label></div>
  <div class="extra-lesson-grid">${cards||'<div class="extra-empty">Chưa có ca dạy nào phù hợp. Thử bỏ bộ lọc hoặc mở TKB để thêm ca mới.</div>'}</div>
  <p class="caption">Ca dạy thêm được lưu trong extra_patterns/extra_sessions; báo cáo PPCT chỉ tính chính khóa và Tăng vượt.</p></section>`;
 }
 
 function progressPage(){const d=$state.data;const list=(d.ppct||[]).filter(e=>String(e.grade)===$state.ppctGrade&&e.subject===$state.ppctSubject&&($state.ppctStream==='all'||e.stream===$state.ppctStream)&&e.title.toLowerCase().includes($state.ppctQuery.toLowerCase())).sort((a,b)=>a.week-b.week||a.period-b.period);
- const bs=(d.baselines||[]).filter(b=>{const c=classById(d,b.classId);return String(c?.grade)===$state.ppctGrade&&b.subject===$state.ppctSubject;});
+ const allBaselines=(d.baselines||[]);
+ const bs=allBaselines.filter(b=>$state.baselineFilter==='all'||b.id===$state.baselineFilter);
  return `<div class="pagehead"><div><div class="eyebrow">PHÂN PHỐI CHƯƠNG TRÌNH</div><h2>PPCT & tiến độ lớp học</h2><p>Toán chia thành Đại số và Hình học; Tin học dùng chuỗi bài riêng. Dữ liệu trích từ 4 file gốc.</p></div></div>
- <section class="panel baseline-panel"><div class="panelheading"><h3>Điểm bắt đầu PPCT – áp dụng từ tuần chọn</h3><p>Chọn tuần bắt đầu rồi chọn tiết PPCT theo danh mục và tiến độ. Tên bài chỉ để xem, không được chỉnh trong mục này. Chỉ nhấn Lưu mới ghi mốc mới; các tuần trước giữ nguyên.</p></div><div class="baseline-grid">${bs.map(b=>{
+ <section class="panel baseline-panel"><div class="panelheading"><h3>Thiết lập bài đang dạy – áp dụng từ tuần chọn</h3><p>Chỉ cần nhập mốc PPCT khi cần thay đổi. Chọn tuần bắt đầu rồi chọn tiết PPCT theo danh mục và tiến độ. Tên bài chỉ để xem, không được chỉnh trong mục này. Chỉ nhấn Lưu mới ghi mốc mới; các tuần trước giữ nguyên.</p></div>
+ <div class="baseline-toolbar"><label for="baseline-filter">Lọc lớp / phân môn</label><select id="baseline-filter">${options([['all','Tất cả lớp và phân môn'],...allBaselines.map(b=>{const c=classById(d,b.classId);return [b.id,`${c?.name||b.classId} · ${b.subject} ${b.stream}`];})],$state.baselineFilter)}</select></div>
+ <div class="baseline-grid">${bs.map(b=>{
   const c=classById(d,b.classId);if(!c)return '';
   const seq=ppctSequence(d,c.grade,b.subject,b.stream,b.classId);
   const active=effectiveBaseline(d,b.classId,b.subject,b.stream,$state.week);
   const revision=(d.baseline_revisions||[]).find(x=>x.baselineId===b.id&&x.fromDate===$state.week);
+  const revisions=(d.baseline_revisions||[]).filter(x=>x.baselineId===b.id).sort((a,b2)=>b2.fromDate.localeCompare(a.fromDate));
   const planned=eventsForWeek(d,$state.week).find(e=>e.kind!=='EXTRA'&&e.classId===b.classId&&e.subject===b.subject&&e.stream===b.stream&&e.ppct);
   const plannedIndex=planned?seq.findIndex(x=>x.id===planned.ppct.id):-1;
   const currentIndex=revision?Number(revision.nextIndex):plannedIndex>=0?plannedIndex:Number(active?.nextIndex??b.nextIndex);
   const index=Math.max(0,Math.min(seq.length-1,currentIndex));const chosen=seq[index];
   const fromWeek=$state.week;
+  const fromWeekNum=schoolWeek(fromWeek,d?.school_weeks);
   const afterDate=addDays(fromWeek,-1),prior=progressAt(d,b.classId,b.subject,b.stream,afterDate);
   const prevLesson=fromWeek<=b.fromDate?seq[Math.max(0,Number(b.nextIndex)||0)]:prior.next;
-  return `<div class="baseline-item" data-baseline-id="${esc(b.id)}"><div class="base-header"><strong>${esc(c.name)} · ${esc(b.subject)} ${esc(b.stream)}</strong><span class="state ${revision?'ok':'pending'}">${revision?'Đã lưu mốc tuần này':'Chưa đổi mốc tuần này'}</span></div>
+  return `<div class="baseline-item" data-baseline-id="${esc(b.id)}"><div class="base-header"><strong>${esc(c.name)} · ${esc(b.subject)} ${esc(b.stream)}</strong><span class="state ${revision?'ok':'pending'}">${revision?'Đã lưu mốc tuần này':'Theo tiến độ tự động'}</span></div>
    <label for="base-week-${esc(b.id)}">Áp dụng từ tuần (Thứ Hai)</label>
    <input id="base-week-${esc(b.id)}" class="baseline-week" type="date" min="${esc(monday(b.fromDate))}" value="${esc(fromWeek)}" />
-   <small class="baseline-help">Các tuần trước ${esc(fmt(fromWeek))} không bị thay đổi.</small>
+   <small class="baseline-help">Tuần ${fromWeekNum>0?fromWeekNum:'—'} · Các tuần trước ${esc(fmt(fromWeek))} không bị thay đổi.</small>
    <label for="base-${esc(b.id)}">Chọn tiết trong danh mục PPCT</label>
    <select id="base-${esc(b.id)}" aria-label="Chọn bài PPCT cho ${esc(c.name)}" ${!seq.length?'disabled':''}>${seq.map((lesson,i)=>`<option value="${i}" ${i===index?'selected':''}>Tiết ${esc(lesson.period)} · ${esc(lesson.title)}</option>`).join('')}</select>
    <div class="baseline-readonly" role="status"><small>Nội dung bài từ PPCT & tiến độ (chỉ xem)</small><strong id="base-preview-${esc(b.id)}">${esc(chosen?`Tiết ${chosen.period} – ${chosen.title}`:'Chưa có dữ liệu PPCT')}</strong></div>
    <small class="baseline-forecast" id="base-forecast-${esc(b.id)}">Tiếp theo: ${esc(seq.slice(index+1,index+3).map(x=>`T${x.period}: ${x.title}`).join(' → ')||'Đã hết chuỗi PPCT')}</small>
    <small class="baseline-progress-ref" id="base-progress-ref-${esc(b.id)}">Theo tiến độ trước tuần này: ${esc(prevLesson?`T${prevLesson.period}: ${prevLesson.title}`:'Chưa có bài kế tiếp')}</small>
-   <div class="baseline-actions"><button class="btn primary small" data-action="save-baseline" data-id="${esc(b.id)}" ${!seq.length||$state.baselineSavingId===b.id?'disabled':''}>${$state.baselineSavingId===b.id?'Đang lưu...':'Lưu áp dụng từ tuần này'}</button><small>Chọn tiết chỉ xem trước; không lưu và không sửa tên bài tự động.</small></div></div>`;
+   ${revisions.length?`<div class="baseline-revisions-list">${revisions.slice(0,4).map(r=>{const l=seq[Number(r.nextIndex)];return `<span class="tag">Từ T${schoolWeek(r.fromDate,d?.school_weeks)} (${fmt(r.fromDate)}): Tiết ${esc(l?.period??Number(r.nextIndex)+1)}</span>`;}).join(' ')}</div>`:''}
+   <div class="baseline-actions"><button class="btn primary small" data-action="save-baseline" data-id="${esc(b.id)}" ${!seq.length||$state.baselineSavingId===b.id?'disabled':''}>${$state.baselineSavingId===b.id?'Đang lưu...':`Lưu mốc PPCT – Áp dụng từ tuần ${fromWeekNum>0?fromWeekNum:fmt(fromWeek)}`}</button><small>Chọn tiết chỉ xem trước; không lưu và không sửa tên bài tự động.</small></div></div>`;
  }).join('')}</div></section>
  <section class="panel"><div class="panelheading"><h3>Danh mục PPCT đã nhập</h3><p>Có thể tìm theo tên bài hoặc lọc theo mạch ĐS / HH.</p></div><div class="filters ppct-filters"><div><label>Khối</label><select id="ppct-grade">${options([['7','Khối 7'],['9','Khối 9']],$state.ppctGrade)}</select></div><div><label>Môn</label><select id="ppct-subject">${options([['Toán','Toán'],['Tin','Tin']],$state.ppctSubject)}</select></div><div><label>Mạch</label><select id="ppct-stream">${options([['all','Tất cả'],['ĐS','Đại số'],['HH','Hình học'],['TIN','Tin học']],$state.ppctStream)}</select></div><div class="searchfield"><label>Tìm bài học</label><input id="ppct-query" placeholder="Ví dụ: căn bậc hai" value="${esc($state.ppctQuery)}"/></div></div>
  <div class="table-scroller"><table class="data-table"><thead><tr><th>Tuần</th><th>Mạch</th><th>Tiết PPCT</th><th>Tên bài học / chủ đề</th></tr></thead><tbody>${list.slice(0,350).map(e=>`<tr><td>${esc(e.week)}</td><td><span class="tag">${esc(e.stream)}</span></td><td>${esc(e.period)}</td><td>${esc(e.title)}</td></tr>`).join('')}</tbody></table></div><p class="caption">Hiển thị ${list.length} mục. Thầy cần kiểm tra kết quả đọc PDF/Word, đặc biệt các mốc kiểm tra và PPCT Tin 9 không tuần tự.</p></section>`;
 }
-function vietnamToday(){
- const date=new Date();const p=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date);
- const o=Object.fromEntries(p.filter(x=>x.type!=='literal').map(x=>[x.type,x.value]));return `${o.year}-${o.month}-${o.day}`;
-}
+function vietnamToday(){return vietnamDate();}
 function statsEndDate(){return {today:vietnamToday(),week:weekEnd(),hk1:'2027-01-09',hk2:'2027-05-22',custom:$state.statsDate||vietnamToday()}[$state.statsPeriod]||vietnamToday();}
 function filteredStatistics(date){return progressSummary($state.data,date).filter(x=>($state.statsClass==='all'||x.classId===$state.statsClass)&&($state.statsSubject==='all'||x.subject===$state.statsSubject)&&($state.statsStream==='all'||x.stream===$state.statsStream));}
 function statisticsPage(){
  const date=statsEndDate(),all=progressSummary($state.data,date),cls=$state.data.classes||[];
  const filtered=filteredStatistics(date);
  const ready=filtered.filter(x=>x.status==='ready'),partial=filtered.filter(x=>x.status==='partial'),unconfirmed=filtered.filter(x=>x.status==='unconfirmed');
- const deltaCell=x=>`<span class="pace ${x.delta<0?'behind':x.delta>0?'ahead':'ontime'}">${x.delta>0?'+':''}${x.delta<0?x.delta:x.delta} tiết ${x.delta>0?'(nhanh)':x.delta<0?'(chậm)':'— Đúng tiến độ (0 tiết)'}</span>${x.provisional?'<small class="planned-note">Tạm tính · cần xác nhận mốc/tiết đã dạy</small>':''}`;
+ const deltaCell=x=>`<span class="pace ${x.delta<0?'behind':x.delta>0?'ahead':'ontime'}">${x.delta>0?`+${x.delta} tiết (nhanh)`:x.delta<0?`${x.delta} tiết (chậm)`:'Đúng tiến độ (0 tiết)'}</span>${x.provisional?'<small class="planned-note">Tạm tính · chưa đủ xác nhận</small>':''}`;
  const rows=filtered.map(x=>`<tr><td><b>${esc(className(x.classId))}</b> <small>${esc(x.classId)}</small></td>
   <td>${esc(x.subject)} ${esc(x.stream==='TIN'?'':x.stream)}</td>
   <td>${x.planningPrecision==='estimated-date'?'≈ ':''}<span class="planned-number">${x.planned??0}</span>${x.planningPrecision==='unallocated'?'<small class="planned-note">Chưa có TKB phân bổ ngày</small>':''}</td>
-  <td>${x.actual??0}${x.status==='partial'?'<small>Chưa tính các tiết chưa xác nhận</small>':''}${x.status!=='unconfirmed'?`<div class="progress-meter"><i style="width:${Math.min(100,Math.max(0,(x.actual/Math.max(1,x.planned))*100))}%"></i></div>`:''}</td>
-  <td>${deltaCell(x)}</td><td>${x.next?`T${esc(x.next.period)} · ${esc(x.next.title)}`:'—'}${x.unlinked?`<span class="pending-stat"> · ${x.unlinked} tiết đã dạy chưa liên kết PPCT</span>`:''}${x.off?`<small>${x.off} tiết nghỉ đã ghi nhận</small>`:''}</td></tr>`).join('');
+  <td>${x.actual??0}${x.status==='partial'?'<small>Chưa tính tiết chưa xác nhận</small>':''}${x.status!=='unconfirmed'?`<div class="progress-meter"><i style="width:${Math.min(100,Math.max(0,(x.actual/Math.max(1,x.planned))*100))}%"></i></div>`:''}</td>
+  <td>${x.off??0} nghỉ · ${x.pending??0} chưa dạy</td>
+  <td>${deltaCell(x)}</td><td>${x.next?`T${esc(x.next.period)} · ${esc(x.next.title)}`:'—'}${x.unlinked?`<span class="pending-stat"> · ${x.unlinked} tiết đã dạy chưa liên kết PPCT</span>`:''}</td></tr>`).join('');
  const compactRows=filtered.map(x=>`<tr>
   <td><strong>${esc(className(x.classId))}</strong><small>${esc(x.subject)}${x.stream==='TIN'?'':' · '+esc(x.stream)}</small></td>
   <td><strong>${x.planningPrecision==='estimated-date'?'≈ ':''}${x.planned??0}</strong>${x.planningPrecision==='unallocated'?'<small title="Chưa có TKB phân bổ ngày">Chưa phân bổ ngày</small>':''}</td>
-  <td><strong>${x.actual??0}</strong>${x.status==='partial'?'<small>Chưa đủ xác nhận</small>':''}</td>
+  <td><strong>${x.actual??0}</strong><small>${x.off??0} nghỉ · ${x.pending??0} chưa dạy</small></td>
   <td><span class="mobile-pace ${x.delta<0?'behind':x.delta>0?'ahead':'ontime'}">${x.delta>0?'+':''}${x.delta??0}</span><small>${x.delta>0?'Nhanh':x.delta<0?'Chậm':'Đúng'}</small>${x.provisional?'<small>Tạm tính</small>':''}</td>
   <td>${x.next?`<strong>Tiết ${esc(x.next.period)}</strong><small>${esc(x.next.title)}</small>`:'<span>—</span>'}${x.unlinked?`<small>${x.unlinked} tiết chưa liên kết</small>`:''}</td>
  </tr>`).join('');
  const total=filtered.reduce((sum,x)=>sum+(Number(x.actual)||0)-(Number(x.planned)||0),0);
- const allReady=ready.length===filtered.length&&filtered.length>0;
  const mathPairs=cls.filter(c=>c.subjects.includes('Toán')).filter(c=>$state.statsClass==='all'||$state.statsClass===c.id).filter(()=>$state.statsSubject==='all'||$state.statsSubject==='Toán').map(c=>{
    const parts=['ĐS','HH'].map(stream=>all.find(x=>x.classId===c.id&&x.subject==='Toán'&&x.stream===stream));
    const valid=parts.every(x=>x?.status==='ready');const value=parts.every(Boolean)?parts[0].delta+parts[1].delta:null;
    return `<div class="sum-card"><strong>${esc(c.name)} · Toán tổng hợp</strong><span>${value===null?'Chưa có dữ liệu PPCT':`${value>0?'+':''}${value} tiết${!valid?' · tạm tính':''}`}</span><small>ĐS: ${parts[0]?.status==='ready'?parts[0].delta:'—'} · HH: ${parts[1]?.status==='ready'?parts[1].delta:'—'}</small></div>`;
  }).join('');
- return `<div class="pagehead"><div><div class="eyebrow">SMART TKB V1.8.0 · LÊ HOÀNG NGỌC ĐỨC</div><h2>Thống kê tiến độ theo PPCT</h2><p>Đếm riêng theo lớp và mạch; chưa xác nhận thì không tự kết luận nhanh/chậm.</p></div><div class="actions"><button class="btn primary" data-action="export-statistics">↓ Xuất thống kê CSV</button><button class="btn soft" data-action="print">⎙ In báo cáo</button></div></div>
+ return `<div class="pagehead"><div><div class="eyebrow">SMART TKB V1.9.0 · LÊ HOÀNG NGỌC ĐỨC</div><h2>Thống kê tiến độ theo PPCT</h2><p>Đếm riêng theo lớp và mạch; tiết nghỉ không tính đã dạy; dạy thêm không tính PPCT.</p></div><div class="actions"><button class="btn primary" data-action="export-statistics">↓ Xuất thống kê CSV</button><button class="btn soft" data-action="print">⎙ In báo cáo</button></div></div>
  <section class="panel"><div class="stats-toolbar"><div><label>Mốc thống kê</label><select id="stats-period">${options([['today','Đến hôm nay'],['week','Đến hết tuần đang xem'],['hk1','Đến hết học kỳ I'],['hk2','Đến hết năm học'],['custom','Chọn ngày cụ thể']],$state.statsPeriod)}</select></div><div><label>Ngày</label><input id="stats-date" type="date" value="${esc(date)}" ${$state.statsPeriod==='custom'?'':'disabled'}></div><div><label>Lớp</label><select id="stats-class">${options([['all','Tất cả lớp'],...cls.map(c=>[c.id,`${c.name} (${c.id})`])],$state.statsClass)}</select></div><div><label>Môn</label><select id="stats-subject">${options([['all','Toán và Tin'],['Toán','Toán'],['Tin','Tin']],$state.statsSubject)}</select></div><div><label>Mạch</label><select id="stats-stream">${options([['all','Tất cả mạch'],['ĐS','Đại số'],['HH','Hình học'],['TIN','Tin học']],$state.statsStream)}</select></div></div>
  <div class="statistics-summary"><div><small>Đã đủ xác nhận</small><strong>${ready.length}/${filtered.length}</strong></div><div><small>Còn tiết chưa xác nhận</small><strong>${partial.length}</strong></div><div><small>Chưa xác nhận mốc</small><strong>${unconfirmed.length}</strong></div><div><small class="desktop-summary-label">Chênh lệch đã ghi nhận · tạm tính nếu thiếu xác nhận</small><small class="mobile-summary-label">Chênh lệch</small><strong>${(total>0?'+':'')+total+' tiết'}</strong></div></div>
  ${unconfirmed.length?`<div class="stats-warning">⚠ Có ${unconfirmed.length} mạch/lớp chưa xác nhận mốc PPCT. Vào “PPCT & tiến độ” để xác nhận số tiết đã dạy trước ngày bắt đầu theo dõi.</div>`:''}
  ${partial.length?`<div class="stats-warning">⚠ Có ${partial.length} mạch/lớp có tiết dự kiến chưa được xác nhận đã dạy hoặc nghỉ. Mở TKB, chạm vào từng tiết và chọn “Đã dạy”/“Nghỉ”; tạm thời không kết luận nhanh hay chậm đối với các mạch này.</div>`:''}
- <div class="mobile-stats-scroller"><table class="mobile-stats-table"><colgroup><col style="width:23%"><col style="width:13%"><col style="width:13%"><col style="width:19%"><col style="width:32%"></colgroup><thead><tr><th>Lớp / Môn</th><th>Kế hoạch</th><th>Đã dạy</th><th>Nhanh / Chậm</th><th>Tiết tiếp theo</th></tr></thead><tbody>${compactRows}</tbody></table></div>
- <div class="table-scroller desktop-stats-scroller"><table class="data-table stats-table"><thead><tr><th>Lớp</th><th>Môn/mạch</th><th>Kế hoạch tới mốc</th><th>Đã dạy xác nhận</th><th>Nhanh/chậm</th><th>Tiết tiếp theo</th></tr></thead><tbody>${rows}</tbody></table></div>
- <p class="caption">Kế hoạch lấy từ PPCT theo từng tuần; nếu chọn giữa tuần, phân bổ theo tiết trong TKB. Kỳ nghỉ không làm số tiết kế hoạch về 0. Thực tế = phần trước mốc đã xác nhận + các mã PPCT đã xác nhận dạy sau mốc (không tính lặp). Bản ghi chưa đánh dấu không tự xem là “đã dạy” hay “nghỉ”. Khi số tiết TKB trong tuần khác định mức PPCT, kết quả kế hoạch giữa tuần là ước tính và không đưa ra chênh lệch chính thức.</p></section>
+ <div class="mobile-stats-scroller"><table class="mobile-stats-table"><colgroup><col style="width:23%"><col style="width:13%"><col style="width:15%"><col style="width:19%"><col style="width:30%"></colgroup><thead><tr><th>Lớp / Môn</th><th>Kế hoạch</th><th>Đã dạy</th><th>Nhanh / Chậm</th><th>Tiết tiếp theo</th></tr></thead><tbody>${compactRows}</tbody></table></div>
+ <div class="table-scroller desktop-stats-scroller"><table class="data-table stats-table"><thead><tr><th>Lớp</th><th>Môn/mạch</th><th>Kế hoạch tới mốc</th><th>Đã dạy xác nhận</th><th>Nghỉ / chưa dạy</th><th>Nhanh/chậm</th><th>Tiết tiếp theo</th></tr></thead><tbody>${rows}</tbody></table></div>
+ <p class="caption">Kế hoạch lấy từ PPCT theo từng tuần; nếu chọn giữa tuần, phân bổ theo tiết trong TKB. Kỳ nghỉ không làm số tiết kế hoạch về 0. Thực tế = phần trước mốc đã xác nhận + các mã PPCT đã xác nhận dạy sau mốc (không tính lặp). Tiết nghỉ không cộng vào thực tế; dạy thêm không tính PPCT.</p></section>
  <section class="panel"><div class="panelheading"><h3>Tổng hợp Toán theo từng lớp</h3><p>Đại số và Hình học được tính độc lập; chỉ cộng chênh lệch khi cả hai mạch đủ xác nhận.</p></div><div class="math-summary">${mathPairs}</div></section>`;
 }
 function exportStatistics(){
@@ -439,6 +473,7 @@ function versionsPage(){const d=$state.data;const versions=[...d.versions].sort(
  <div class="row-buttons"><button class="btn soft" data-action="prepare-version">+ Tạo bản nháp từ lịch hiện tại</button><button class="btn primary" data-action="parse-excel">↥ Đọc tất cả file và kiểm tra lịch</button></div>
  ${p?`<div class="preview"><div class="preview-heading"><h4>Bản nháp: ${esc(p.name)} · ${esc(p.fromDate)}</h4><span class="tag">${p.slots.length} tiết</span></div><p>Đã nhập ${p.imported||0} tiết mới. Các tiết khác được kế thừa để tránh mất lịch chưa thay đổi.</p>
  ${p.warnings?.length?`<div class="warning">${p.warnings.map(esc).join('; ')}</div>`:''}
+ ${(()=>{const dm=detectMissingLessonsForDraft($state.data,p.slots,p.fromDate);return dm.length?`<div class="warning">⚠ Kiểm tra thiếu tiết: ${dm.map(x=>esc(x.message)).join(' ')}</div>`:'';})()}
  ${previewConflicts(p.slots).length?`<div class="warning">Có ${previewConflicts(p.slots).length} ô trùng lịch. Hãy xóa một trong các tiết trùng trước khi áp dụng.</div>`:''}
  <div class="table-scroller"><table class="data-table"><thead><tr><th>Thứ</th><th>Buổi</th><th>Tiết</th><th>Lớp</th><th>Môn</th><th></th></tr></thead><tbody>${[...p.slots].sort((a,b)=>a.day-b.day||'SCT'.indexOf(a.shift)-'SCT'.indexOf(b.shift)||a.period-b.period).map(s=>`<tr><td>${dayLabel(s.day)}</td><td>${shiftLabel(s.shift)}</td><td>${s.period}</td><td>${className(s.classId)}</td><td>${s.subject}</td><td><button class="text-danger" data-action="remove-draft-slot" data-id="${esc(s.id)}">Xóa</button></td></tr>`).join('')}</tbody></table></div>
  <div class="row-buttons"><button class="btn primary" data-action="save-version" ${previewConflicts(p.slots).length?'disabled':''}>✓ Xác nhận lưu phiên bản</button><button class="btn ghost" data-action="discard-version">Hủy bản nháp</button></div></div>`:''}</section>`;
@@ -452,6 +487,7 @@ function settingsPage(){return `<div class="pagehead"><div><div class="eyebrow">
 function modal(){
  if(!$state.edit)return '';
  if($state.edit.type==='login')return `<div class="backdrop"><section class="modal cache-login" role="dialog" aria-modal="true"><div class="modalhead"><h3>Đăng nhập để đồng bộ Google Sheets</h3><button class="icon-btn" data-action="close-modal">×</button></div><p>Bản TKB đang hiển thị chỉ để xem. Dữ liệu mới chỉ được đọc sau khi đăng nhập hợp lệ.</p><label for="login-pass">Mật khẩu Smart TKB</label><input id="login-pass" type="password" autocomplete="current-password"/><button class="btn primary" data-action="login">Đăng nhập và đồng bộ</button></section></div>`;
+ if($state.edit.type==='history')return historyModal();
  if(['move','addMain','pasteMain'].includes($state.edit.type))return moveModal();
  if($state.edit.type==='deleteMain')return deleteMainModal();
  if($state.edit.type==='conflict')return conflictModal();
@@ -469,10 +505,20 @@ function conflictModal(){
  <div class="conflict-choices">${list.map(e=>`<div class="conflict-entry"><strong>${esc(e.subject)} · ${esc(className(e.classId))}</strong><small>${esc(e.stream||'')} · PPCT ${esc(e.ppct?.period||'—')}</small><div class="row-buttons"><button type="button" class="btn primary" data-action="start-move" data-date="${esc(e.date)}" data-id="${esc(e.id)}">✎ Sửa / chuyển</button><button type="button" class="btn danger" data-action="start-delete-main" data-date="${esc(e.date)}" data-id="${esc(e.id)}">🗑 Xóa tiết</button><button type="button" class="btn soft" data-action="copy-main" data-date="${esc(e.date)}" data-id="${esc(e.id)}">⧉ Sao chép</button></div></div>`).join('')}</div>
  <p class="formhint">Mỗi thao tác được chọn phạm vi: <strong>chỉ tuần này</strong> hoặc <strong>đến khi có TKB mới</strong>. Khi xóa, chương trình vẫn giữ lịch sử trên Google Sheets.</p></section></div>`;
 }
+function historyModal(){
+ const {classId,subject,weekStart}=$state.edit;
+ const mon=monday(weekStart||$state.week),end=addDays(mon,6);
+ const changes=($state.data.changes||[]).filter(c=>(!classId||c.classId===classId)&&(!subject||c.subject===subject)&&c.date>=mon&&c.date<=end);
+ const logs=($state.data.audit_log||[]).filter(a=>!classId||String(a.newValue||'').includes(classId)||String(a.oldValue||'').includes(classId)).slice(-15).reverse();
+ return `<div class="backdrop" data-action="close-modal"><section class="modal v16-modal" role="dialog" aria-modal="true" aria-label="Lịch sử điều chỉnh"><div class="modalhead"><div><div class="eyebrow">LỊCH SỬ ĐIỀU CHỈNH</div><h3>${classId?`${esc(subject)} · ${esc(className(classId))}`:'Lịch sử tuần '+schoolWeek(mon,$state.data?.school_weeks)}</h3><p>Tuần ${schoolWeek(mon,$state.data?.school_weeks)} (${fmt(mon)}–${fmt(end)})</p></div><button class="icon-btn" data-action="close-modal">×</button></div>
+ <div class="history-section"><strong>Điều chỉnh trong tuần (${changes.length})</strong>${changes.length?changes.map(c=>`<div class="history-row"><b>${esc(c.action)}</b> · ${fmt(c.date)} ${shiftLabel(c.shift)} tiết ${c.period}<span>${esc(c.notes||'Không có ghi chú')}</span></div>`).join(''):'<p class="caption">Chưa có điều chỉnh nào trong tuần này.</p>'}</div>
+ <div class="history-section"><strong>Nhật ký hệ thống gần đây (${logs.length})</strong>${logs.length?logs.map(l=>`<div class="history-row"><b>${esc(l.action)}</b> · ${esc(l.entityType)}<span>${esc(l.reason||'')}</span></div>`).join(''):'<p class="caption">Chưa có nhật ký chi tiết trong cache hiện tại.</p>'}</div>
+ <div class="modalactions"><button type="button" class="btn soft" data-action="close-modal">Đóng</button></div></section></div>`;
+}
 function chosenMainEvent(date,id){return eventsForWeek($state.data,monday(date)).find(e=>e.kind==='MAIN'&&e.date===date&&(e.id===id||e.originalSlotId===id));}
 function mainScopeOptions(oneOnly=false){return options(oneOnly?[['one','Chỉ tuần đang xem']]:[['future','Từ tuần này đến khi có TKB mới (mặc định)'],['one','Chỉ tuần đang xem']],oneOnly?'one':'future');}
 function moveModal(){
- const {date,sourceSlotId}=$state.edit;
+ const {date,sourceSlotId,prefill,defaultAction}=$state.edit;
  const pasting=$state.edit.type==='pasteMain',adding=$state.edit.type==='addMain',copy=$state.clipboardMain;
  const event=adding||pasting?null:chosenMainEvent(date,sourceSlotId);
  const version=activeVersion($state.data,date);
@@ -480,13 +526,13 @@ function moveModal(){
  const onceSource=!stored&&!(adding||pasting)?($state.data.changes||[]).find(x=>x.id===sourceSlotId&&['MAIN_ADD_ONCE','MAIN_REPLACE_ONCE'].includes(x.action)):null;
  if(!version||(!(adding||pasting)&&(!event||(!stored&&!onceSource))))return `<div class="backdrop"><section class="modal"><p>Không tìm thấy tiết cần sửa. Hãy tải lại dữ liệu Google Sheets.</p><button data-action="close-modal" class="btn soft">Đóng</button></section></div>`;
  if(pasting&&!copy)return `<div class="backdrop"><section class="modal"><p>Chưa chọn tiết để sao chép.</p><button data-action="close-modal" class="btn soft">Đóng</button></section></div>`;
- const initial=pasting?{...copy,shift:$state.edit.shift,period:Number($state.edit.period)}:adding?{classId:'7F38',subject:'Toán',stream:'',shift:$state.edit.shift||'S',period:Number($state.edit.period)||1} :{...(stored||onceSource),...(event||{})};
+ const initial=pasting?{...copy,shift:$state.edit.shift,period:Number($state.edit.period)}:adding?{classId:prefill?.classId||'7F38',subject:prefill?.subject||'Toán',stream:prefill?.stream||'',shift:$state.edit.shift||'S',period:Number($state.edit.period)||1} :{...(stored||onceSource),...(event||{})};
  const oneOnly=Boolean(onceSource);
  const days=DAYS.map(d=>[addDays(monday(date),d.n-2),`${d.label} · ${fmt(addDays(monday(date),d.n-2))}`]);
- const action=adding?'ADD':pasting?'COPY':'EDIT';
- return `<div class="backdrop" data-action="close-modal"><section class="modal move-editor" role="dialog" aria-modal="true" aria-label="${adding?'Thêm':pasting?'Dán':'Sửa'} tiết chính khóa"><div class="modalhead"><h3>${adding?'Thêm tiết chính khóa':pasting?'Dán tiết đã sao chép':'Sửa / chuyển tiết chính khóa'}</h3><button data-action="close-modal" class="icon-btn">×</button></div>
- ${adding?'<p>Thêm tiết mới vào một ô trống.</p>':pasting?`<p>Dán bản sao <strong>${esc(copy.subject)} ${esc(className(copy.classId))}</strong> vào ô mới. <strong>Tiết gốc vẫn được giữ.</strong></p>`:`<p><strong>Tiết đang chọn:</strong> ${esc(event.subject)} ${esc(className(event.classId))} ${esc(event.stream||'')} · ${shiftLabel(event.shift)} tiết ${esc(event.period)}.</p><p class="formhint">Sửa tiết này, không tác động các lớp khác trong ô trùng.</p>`}
- <form id="move-form" data-main-action="${action}"><div class="formgrid">${!adding&&!pasting?'<div class="wide"><label for="move-action">Thao tác với tiết</label><select id="move-action"><option value="REPLACE">Thay bằng tiết mới (một lần ghi nguyên tử, ID mới)</option><option value="EDIT">Chỉ sửa thông tin/di chuyển tiết hiện có</option></select><small class="formhint">Khi thay tiết, không cần xóa trước: dữ liệu cũ được thay thế trong cùng một giao dịch Google Sheets.</small></div>':''}
+ const action=adding?'ADD':pasting?'COPY':(defaultAction||'REPLACE');
+ return `<div class="backdrop" data-action="close-modal"><section class="modal move-editor v16-modal" role="dialog" aria-modal="true" aria-label="${adding?'Thêm':pasting?'Dán':'Sửa'} tiết chính khóa"><div class="modalhead"><div><h3>${adding?'Thêm tiết chính khóa':pasting?'Dán tiết đã sao chép':'Thay thế / sửa tiết chính khóa'}</h3></div><button data-action="close-modal" class="icon-btn">×</button></div>
+ ${adding?'<p>Thêm tiết mới vào một ô trống.</p>':pasting?`<p>Dán bản sao <strong>${esc(copy.subject)} ${esc(className(copy.classId))}</strong> vào ô mới. <strong>Tiết gốc vẫn được giữ.</strong></p>`:`<p><strong>Tiết đang chọn:</strong> ${esc(event.subject)} ${esc(className(event.classId))} ${esc(event.stream||'')} · ${shiftLabel(event.shift)} tiết ${esc(event.period)}.</p><p class="formhint">Thay tiết thực hiện trong một giao dịch nguyên tử, giữ nguyên các lớp khác nếu ô đang trùng.</p>`}
+ <form id="move-form" data-main-action="${action}"><div class="formgrid">${!adding&&!pasting?`<div class="wide"><label for="move-action">Thao tác với tiết</label><select id="move-action">${options([['REPLACE','Thay bằng tiết mới (một lần ghi nguyên tử, ID mới)'],['EDIT','Chỉ sửa thông tin / di chuyển tiết hiện có']],defaultAction==='EDIT'?'EDIT':'REPLACE')}</select><small class="formhint">Khi thay tiết, dữ liệu cũ được gỡ và tiết mới được ghi trong cùng một giao dịch Google Sheets.</small></div>`:''}
  <div class="wide"><label for="move-scope">Phạm vi áp dụng</label><select id="move-scope">${mainScopeOptions(oneOnly)}</select><small class="formhint">Một tuần: chỉ thay đổi tuần hiện tại. Đến khi có TKB mới: lưu trên Google Sheets và tự lặp mỗi tuần, dừng khi nhập TKB chính thức mới.</small></div>
  <div><label for="move-class">Lớp</label><select id="move-class">${options(($state.data.classes||[]).map(c=>[c.id,`${c.name} (${c.id})`]),initial.classId)}</select></div>
  <div><label for="move-subject">Môn học</label><select id="move-subject">${options([['Toán','Toán'],['Tin','Tin']],initial.subject)}</select></div>
@@ -494,9 +540,9 @@ function moveModal(){
  <div><label for="move-date">Thứ</label><select id="move-date">${options(days,date)}</select></div>
  <div><label for="move-shift">Buổi</label><select id="move-shift">${options([['S','Sáng'],['C','Chiều'],['T','Tối']],initial.shift)}</select></div>
  <div><label for="move-period">Tiết / suất</label><select id="move-period">${options([[1,'1'],[2,'2'],[3,'3'],[4,'4'],[5,'5']],Number(initial.period))}</select></div>
- <div class="wide"><label for="move-reason">Lý do</label><input id="move-reason" placeholder="Ví dụ: Điều chỉnh do trùng tiết" maxlength="220" value="${adding?'Thêm tiết chính khóa':pasting?'Sao chép tiết chính khóa':'Sửa thời khóa biểu chính khóa'}"></div>
+ <div class="wide"><label for="move-reason">Lý do</label><input id="move-reason" placeholder="Ví dụ: Điều chỉnh do trùng tiết" maxlength="220" value="${adding?'Thêm tiết chính khóa':pasting?'Sao chép tiết chính khóa':'Thay / sửa thời khóa biểu chính khóa'}"></div>
  <div class="wide"><p class="formhint">Nếu không sửa bất kỳ thông tin nào, không cần bấm Lưu. Muốn loại bỏ tiết đã chọn, dùng nút <strong>Xóa tiết</strong>.</p></div>
- </div><p id="main-error" class="extra-server-alert" hidden role="alert"></p><div class="modalactions"><button class="btn ghost" type="button" data-action="close-modal">Hủy</button>${!adding&&!pasting?`<button class="btn soft" type="button" data-action="copy-main" data-date="${esc(date)}" data-id="${esc(sourceSlotId)}">⧉ Sao chép</button><button class="btn danger" type="button" data-action="start-delete-main" data-date="${esc(date)}" data-id="${esc(sourceSlotId)}">🗑 Xóa tiết</button>`:''}<button class="btn primary" type="submit">${adding?'Thêm và lưu':pasting?'Dán và lưu':'✓ Lưu thay đổi'}</button></div></form></section></div>`;
+ </div><p id="main-error" class="extra-server-alert" hidden role="alert"></p><div class="modalactions"><button class="btn ghost" type="button" data-action="close-modal">Hủy</button>${!adding&&!pasting?`<button class="btn soft" type="button" data-action="copy-main" data-date="${esc(date)}" data-id="${esc(sourceSlotId)}">⧉ Sao chép</button><button class="btn danger" type="button" data-action="start-delete-main" data-date="${esc(date)}" data-id="${esc(sourceSlotId)}">🗑 Xóa tiết</button>`:''}<button class="btn primary" type="submit" ${$state.savingMain?'disabled':''}>${$state.savingMain?'Đang ghi & xác minh...':adding?'Thêm và lưu':pasting?'Dán và lưu':'✓ Lưu thay đổi'}</button></div></form></section></div>`;
 }
 function deleteMainModal(){
  const {date,sourceSlotId}=$state.edit;
@@ -509,9 +555,10 @@ function deleteMainModal(){
 }
 async function sendMainMutation(action,scope,sourceSlotId,patch,reason){
  if($state.mode!=='google')throw Error('Chỉ có thể ghi khi đã kết nối Google Sheets.');
+ if($state.savingMain)return;
  if($state.mainServerReady!==true){
   const capability=await probeExtraServer();
-  if(!capability.verifiedMainWrites||!capability.supportedMainActions?.includes('DELETE'))throw Error(`Apps Script đang chạy bản ${capability.gasVersion||capability.apiVersion||'cũ'} chưa hỗ trợ sửa/xóa/sao chép TKB. Cần cập nhật gas/Code.gs V1.8.0 và triển khai Phiên bản mới trong Apps Script (dùng bút chì để giữ nguyên GAS_URL).`);
+  if(!capability.verifiedMainWrites||!capability.supportedMainActions?.includes('DELETE'))throw Error(`Apps Script đang chạy bản ${capability.gasVersion||capability.apiVersion||'cũ'} chưa hỗ trợ sửa/xóa/sao chép TKB. Cần cập nhật gas/Code.gs V1.9.0 và triển khai Phiên bản mới trong Apps Script (dùng bút chì để giữ nguyên GAS_URL).`);
  }
  const fromDate=monday($state.edit.date);
  const initial=scope==='future'?previewMainRevision($state.data,{action,sourceSlotId,fromDate,...patch}):previewMainOnce($state.data,{action,sourceSlotId,fromDate,...patch});
@@ -519,28 +566,38 @@ async function sendMainMutation(action,scope,sourceSlotId,patch,reason){
  const scopeName=scope==='one'?'CHỈ TUẦN ĐANG XEM':'TỪ TUẦN NÀY ĐẾN KHI CÓ TKB MỚI';
  if(!window.confirm(`${action==='DELETE'?'XÓA':action==='COPY'?'SAO CHÉP':action==='ADD'?'THÊM':action==='REPLACE'?'THAY THẾ':'SỬA'} TIẾT CHÍNH KHÓA — ${scopeName}?\n${action==='DELETE'?`${className(initial.origin?.classId)} ${initial.origin?.subject}`:target}\nCác tuần trước không thay đổi. Dữ liệu ghi trực tiếp Google Sheets.`))return;
  const requestId=$state.edit.requestId||newRequestId();$state.edit.requestId=requestId;
- const result=await callApi({op:'mutateMainSchedule',action,scope,fromDate,expectedVersionId:initial.version.id,sourceSlotId,patch:patch||{},requestId,reason});
- if(!result.verified)throw Error('Google Sheets chưa xác nhận ghi dữ liệu, hãy kiểm tra trước khi thử lại.');
- try{await pullGoogle();}catch(e){throw Error('Máy chủ đã ghi nhưng chưa đọc lại được Google Sheets: '+e.message);}
- if(scope==='future'){
-  const active=activeVersion($state.data,fromDate);
-  if(active?.id!==result.versionId)throw Error('Dữ liệu được ghi nhưng chưa tải đúng phiên bản TKB mới. Hãy bấm đồng bộ.');
-  const saved=$state.data.slots.find(s=>s.versionId===result.versionId&&s.id===result.sourceSlotId);
-  if(action==='DELETE'&&saved)throw Error('Tiết chưa được xóa trên dữ liệu mới. Hãy tải lại.');
-  if(action!=='DELETE'&&(!saved||saved.classId!==patch.classId||saved.subject!==patch.subject||Number(saved.day)!==patch.day||saved.shift!==patch.shift||Number(saved.period)!==patch.period))throw Error('Tiết mới chưa khớp bản lưu Google Sheets. Hãy tải lại.');
- }else{
-  const saved=$state.data.changes.find(x=>x.id===result.changeId);
-  if(!saved)throw Error('Chưa đọc lại được bản ghi ngoại lệ một tuần. Hãy đồng bộ trước khi thử lại.');
-  if(action==='DELETE'&&!['MAIN_DELETE_ONCE','MAIN_VOID_ONCE'].includes(saved.action))throw Error('Chưa xác nhận xóa tiết một tuần.');
-  if(action!=='DELETE'){
-   const targetDate=addDays(fromDate,Number(patch.day)-2);
-   const visible=eventsForWeek($state.data,fromDate).some(x=>x.kind==='MAIN'&&x.date===targetDate&&x.shift===patch.shift&&Number(x.period)===patch.period&&x.classId===patch.classId&&x.subject===patch.subject);
-   if(!visible)throw Error('Chưa thấy tiết đã sửa trên lịch của tuần này. Hãy tải lại.');
+ $state.savingMain=true;
+ const submitBtn=$('#move-form [type=submit]');
+ if(submitBtn){submitBtn.disabled=true;submitBtn.textContent='Đang ghi & xác minh...';}
+ try{
+  const op=action==='REPLACE'?'replaceSlot':'mutateMainSchedule';
+  const result=await callApi({op,action,scope,fromDate,expectedVersionId:initial.version.id,sourceSlotId,patch:patch||{},requestId,reason});
+  if(!result.verified)throw Error('Google Sheets chưa xác nhận ghi dữ liệu, hãy kiểm tra trước khi thử lại.');
+  try{await pullGoogle();}catch(e){throw Error('Máy chủ đã ghi nhưng chưa đọc lại được Google Sheets: '+e.message);}
+  if(scope==='future'){
+   const active=activeVersion($state.data,fromDate);
+   if(active?.id!==result.versionId)throw Error('Dữ liệu được ghi nhưng chưa tải đúng phiên bản TKB mới. Hãy bấm đồng bộ.');
+   const saved=$state.data.slots.find(s=>s.versionId===result.versionId&&s.id===result.sourceSlotId);
+   if(action==='DELETE'&&saved)throw Error('Tiết chưa được xóa trên dữ liệu mới. Hãy tải lại.');
+   if(action!=='DELETE'&&(!saved||saved.classId!==patch.classId||saved.subject!==patch.subject||Number(saved.day)!==patch.day||saved.shift!==patch.shift||Number(saved.period)!==patch.period))throw Error('Tiết mới chưa khớp bản lưu Google Sheets. Hãy tải lại.');
+  }else{
+   const saved=$state.data.changes.find(x=>x.id===result.changeId);
+   if(!saved)throw Error('Chưa đọc lại được bản ghi ngoại lệ một tuần. Hãy đồng bộ trước khi thử lại.');
+   if(action==='DELETE'&&!['MAIN_DELETE_ONCE','MAIN_VOID_ONCE'].includes(saved.action))throw Error('Chưa xác nhận xóa tiết một tuần.');
+   if(action!=='DELETE'){
+    const targetDate=addDays(fromDate,Number(patch.day)-2);
+    const visible=eventsForWeek($state.data,fromDate).some(x=>x.kind==='MAIN'&&x.date===targetDate&&x.shift===patch.shift&&Number(x.period)===patch.period&&x.classId===patch.classId&&x.subject===patch.subject);
+    if(!visible)throw Error('Chưa thấy tiết đã sửa trên lịch của tuần này. Hãy tải lại.');
+   }
   }
+  $state.edit=null;
+  if(action==='COPY')$state.clipboardMain=null;
+  const wkNum=schoolWeek(fromDate,$state.data?.school_weeks);
+  return notify(`✓ Đã ${action==='DELETE'?'xóa':action==='COPY'?'dán bản sao':action==='ADD'?'thêm':action==='REPLACE'?'thay thế':'sửa'} tiết trên Google Sheets, phạm vi: ${scope==='one'?'chỉ tuần '+wkNum:'từ tuần '+wkNum+' đến khi có TKB mới'}.`);
+ }finally{
+  $state.savingMain=false;
+  if(submitBtn?.isConnected){submitBtn.disabled=false;submitBtn.textContent=action==='ADD'?'Thêm và lưu':action==='COPY'?'Dán và lưu':'✓ Lưu thay đổi';}
  }
- $state.edit=null;
- if(action==='COPY')$state.clipboardMain=null;
- return notify(`✓ Đã ${action==='DELETE'?'xóa':action==='COPY'?'dán bản sao':action==='ADD'?'thêm':'sửa'} tiết trên Google Sheets, phạm vi: ${scope==='one'?'chỉ tuần '+schoolWeek(fromDate):'từ tuần '+schoolWeek(fromDate)+' đến khi có TKB mới'}.`);
 }
 async function saveMove(){
  const {date,sourceSlotId=''}=$state.edit;
@@ -568,6 +625,9 @@ function extraModal(){
  <form id="extra-form"><div class="formgrid">
  <div><label for="extra-subject">Môn học</label><select id="extra-subject">${options([['Toán','Toán'],['Tin','Tin']],current?.subject||'Toán')}</select></div>
  <div><label for="extra-start-lesson">Buổi thứ</label><input id="extra-start-lesson" type="number" min="1" max="9999" value="${esc(current?.lessonNumber||1)}"></div>
+ <div><label for="extra-target-date">Ngày dạy (đổi thứ nếu cần)</label><input id="extra-target-date" type="date" value="${esc(date)}"></div>
+ <div><label for="extra-target-shift">Buổi</label><select id="extra-target-shift">${options([['S','Sáng'],['C','Chiều'],['T','Tối']],shift)}</select></div>
+ <div class="wide"><label for="extra-target-period">Tiết / Ca dạy</label><select id="extra-target-period">${options(Array.from({length:shift==='T'?2:5},(_,i)=>[String(i+1),shift==='T'?`Ca tối T${i+1}`:`Tiết ${i+1}`]),String(period))}</select></div>
  <div class="wide"><label>Chọn lớp dạy thêm nhanh (2 chạm)</label><div class="extra-filter-bar" aria-label="Chọn khối">${[6,7,8,9,10,11,12].map(n=>`<button type="button" class="btn ${$state.extraPickerGrade===n?'primary':'soft'}" data-pick-grade="${n}">Khối ${n}</button>`).join('')}</div><div class="extra-filter-bar" aria-label="Chọn lớp">${['A','B','C'].map(letter=>`<button type="button" class="btn soft" data-pick-letter="${letter}">${$state.extraPickerGrade}${letter}</button>`).join('')}</div><small class="formhint">Chọn khối, sau đó chọn A/B/C. Có thể chọn nhiều lớp.</small></div>
  <div class="wide"><label>Chọn nhiều lớp đang quản lý</label><div class="extra-class-picks">${[...($state.data.classes||[]).map(c=>({id:c.id,name:c.name})),...groupChoices.map(id=>({id,name:id}))].map(c=>`<label class="extra-class-option"><input type="checkbox" data-extra-class="${esc(c.id)}" ${groups.includes(c.id)?'checked':''}><span>${esc(c.name)}</span></label>`).join('')}</div></div>
  <div class="wide"><label for="extra-free-classes">+ Thêm tên lớp / nhóm khác</label><textarea id="extra-free-classes" rows="2" placeholder="Ví dụ: Toán 7A, Toán 7B, Nhóm nâng cao 9">${esc(custom.join(', '))}</textarea><small class="formhint">Nhập mỗi tên trên một dòng hoặc ngăn bằng dấu phẩy. Một suất hỗ trợ tối đa 60 lớp/nhóm.</small><div class="group-preview" id="group-preview" aria-live="polite"></div></div>
@@ -575,7 +635,7 @@ function extraModal(){
  <div><label for="extra-start-time">Giờ bắt đầu (không bắt buộc)</label><input id="extra-start-time" type="time" value="${esc(current?.startTime||'')}"></div>
  <div><label for="extra-end-time">Giờ kết thúc (không bắt buộc)</label><input id="extra-end-time" type="time" value="${esc(current?.endTime||'')}"></div>
  <div class="wide"><label for="extra-notes">Ghi chú</label><textarea id="extra-notes" rows="2" placeholder="Ghi chú cho buổi học">${esc(current?.notes||'')}</textarea></div>
- ${current?.recurring?`<div class="wide extra-rule"><strong>↻ Lịch dạy thêm lặp theo tuần</strong><p>Đang xem buổi thứ ${esc(current.lessonNumber)} · Thay đổi không ảnh hưởng chính khóa và PPCT.</p><label for="extra-scope">Phạm vi sửa</label><select id="extra-scope">${options([['one','Chỉ ngày này'],['future','Từ ngày này trở đi'],['all','Toàn bộ chuỗi lịch']], 'one')}</select></div>`:
+ ${current?.recurring?`<div class="wide extra-rule"><strong>↻ Lịch dạy thêm lặp theo tuần</strong><p>Đang xem buổi thứ ${esc(current.lessonNumber)} · Thay đổi ngày/giờ/lớp không ảnh hưởng chính khóa và PPCT.</p><label for="extra-scope">Phạm vi áp dụng</label><select id="extra-scope">${options([['one','Chỉ tuần này'],['future','Từ tuần này đến khi thay đổi mới'],['all','Toàn bộ chuỗi lịch']], 'one')}</select></div>`:
  `<div class="wide extra-rule"><label for="extra-frequency">Lịch lặp</label><select id="extra-frequency">${options([['weekly','↻ Lặp hàng tuần (mặc định)'],['once','Chỉ một tuần'],['until','Lặp đến ngày được chọn']],repeatRule)}</select><div id="extra-end-wrap" class="extra-end-wrap"><label for="extra-end-date">Ngày kết thúc lặp</label><input type="date" id="extra-end-date" min="${date}" value="${esc(current?.toDate||'')}"></div></div>`}
  <div class="wide"><label for="extra-teaching-status">Trạng thái ca dạy thêm (không tính PPCT)</label><select id="extra-teaching-status">${options([['PLANNED','Chưa dạy'],['DONE','Đã dạy'],['OFF','Nghỉ'],['MAKEUP','Bù']],current?.status||'PLANNED')}</select><input type="checkbox" id="extra-completed" ${current?.completed?'checked':''} hidden></div>
  </div><div class="editor-error" id="extra-error" role="alert" hidden></div><div class="editor-status" id="extra-status" role="status" aria-live="polite"></div>
@@ -583,33 +643,67 @@ function extraModal(){
 }
 function updateExtraFormUI(){
  const select=$('#extra-frequency'),end=$('#extra-end-wrap');if(end)end.hidden=select?.value!=='until';
+ const shiftSel=$('#extra-target-shift'),periodSel=$('#extra-target-period');
+ if(shiftSel&&periodSel){
+  const isT=shiftSel.value==='T',count=isT?2:5,cur=Math.min(Number(periodSel.value)||1,count);
+  const firstText=periodSel.options[0]?.text||'';
+  if(periodSel.options.length!==count||(isT&&!firstText.startsWith('Ca'))||(!isT&&firstText.startsWith('Ca'))){
+   periodSel.innerHTML=options(Array.from({length:count},(_,i)=>[String(i+1),isT?`Ca tối T${i+1}`:`Tiết ${i+1}`]),String(cur));
+  }
+ }
  const items=[...document.querySelectorAll('[data-extra-class]:checked')].map(el=>className(el.dataset.extraClass)).concat(parseGroups($('#extra-free-classes')?.value));
  const view=$('#group-preview');if(view)view.innerHTML=`<b>${items.length} lớp/nhóm</b> ${items.map(x=>`<span>${esc(x)}</span>`).join('')}`;
 }
 function officialModal(){
- const {date,shift,period}= $state.edit;
+ const {date,shift,period,makeupMode}=$state.edit;
  const events=eventsForWeek($state.data,monday(date)).filter(e=>e.kind!=='EXTRA'&&e.date===date&&e.shift===shift&&e.period===Number(period));
- const e=events[0],ch=($state.data.changes||[]).find(x=>x.kind!=='EXTRA'&&x.date===date&&x.shift===shift&&x.period===Number(period));
- const action=ch?.action||(!e?'ADD':e.kind!=='MAIN'?'ADD':'EDIT');
- const classId=ch?.classId||e?.classId||'7F38',subject=ch?.subject||e?.subject||'Toán',stream=ch?.stream||e?.stream||'ĐS';
- const lessons=ppctSequence($state.data,classById($state.data,classId)?.grade||7,subject,subject==='Tin'?'TIN':stream,classId);
- return `<div class="backdrop" data-action="close-modal"><section class="modal" role="dialog" aria-modal="true"><div class="modalhead"><div><div class="eyebrow">CHÍNH KHÓA / DẠY BÙ</div><h3>${fmt(date)} · ${shiftLabel(shift)} · ${shift==='T'?'Suất':'Tiết'} ${period}</h3></div><button class="icon-btn" data-action="close-modal">×</button></div>
- ${e?`<div class="current-lesson"><strong>${esc(e.subject)} ${esc(className(e.classId))} ${esc(e.stream||'')}</strong><span>${esc(e.ppct?.title||'Chưa có nội dung PPCT')}</span><small>${e.kind==='MAIN'?'Chính khóa':'Dạy bù'}</small></div>`:'<div class="current-lesson">Ô trống: thêm tiết dạy bù chính khóa. Dạy thêm được nhập ở tab riêng.</div>'}
+ const e=makeupMode?null:events[0];
+ const ch=makeupMode?null:findTeachingChange($state.data.changes,date,shift,period,e?.id||'');
+ const action=makeupMode?'ADD':(ch?.action||(!e?'ADD':e.kind!=='MAIN'?'ADD':'EDIT'));
+ const classId=ch?.classId||e?.classId||$state.edit.prefill?.classId||'7F38';
+ const subject=ch?.subject||e?.subject||$state.edit.prefill?.subject||'Toán';
+ const stream=subject==='Tin'?'TIN':(ch?.stream||e?.stream||$state.edit.prefill?.stream||'ĐS');
+ const lessons=ppctSequence($state.data,classById($state.data,classId)?.grade||7,subject,stream,classId);
+ const suggestion=suggestNextPpct($state.data,classId,subject,stream,date);
+ const selectedPpctId=ch?.ppctId||e?.ppct?.id||(action==='ADD'?suggestion.lesson?.id||'':'');
+ const statusLabel=e?(e.status==='OFF'?'Nghỉ dạy (không trừ PPCT)':e.status==='DONE'?'Đã xác nhận dạy ✓':e.kind==='MAKEUP'?'Tăng vượt / Dạy bù':'Chưa xác nhận'):'Ô trống / Dạy bù';
+ const statusClass=e?(e.status==='OFF'?'off':e.status==='DONE'?'done':e.kind==='MAKEUP'?'makeup':'planned'):'empty';
+ const slotLogs=($state.data.audit_log||[]).filter(a=>String(a.entityId||'').includes(date)||String(a.newValue||'').includes(classId)).slice(-6).reverse();
+ return `<div class="backdrop" data-action="close-modal"><section class="modal v16-modal official-sheet" role="dialog" aria-modal="true"><div class="modalhead"><div><div class="eyebrow">CHÍNH KHÓA · TĂNG VƯỢT / NGHỈ DẠY</div><h3>${fmt(date)} · ${dayLabel(dayNumber(date))} · ${shiftLabel(shift)} ${shift==='T'?'Suất':'Tiết'} ${period}</h3></div><button class="icon-btn" data-action="close-modal">×</button></div>
+ ${e?`<div class="current-lesson">
+  <div class="lesson-sheet-head"><strong>${esc(e.subject)} ${esc(className(e.classId))} ${esc(e.stream==='TIN'?'':e.stream||'')}</strong><span class="extra-status ${statusClass}">${esc(statusLabel)}</span></div>
+  <span>${e.ppct?`<b>PPCT Tiết ${esc(e.ppct.period)}:</b> ${esc(e.ppct.title)}`:'Chưa có nội dung PPCT'}</span>
+  ${e.status==='OFF'?'<small class="off-explain">Nghỉ dạy không tiêu thụ tiết PPCT. Bài chưa dạy đã tự động chuyển sang tiết hợp lệ tiếp theo.</small>':`<small>${e.kind==='MAIN'?'Tiết chính khóa theo TKB':'Tiết tăng vượt / dạy bù'}</small>`}
+ </div>`:'<div class="current-lesson"><strong>Thêm tiết Tăng vượt / Dạy bù chính thức</strong><span>Thuộc chương trình PPCT chính thức, tách biệt hoàn toàn với Dạy thêm.</span></div>'}
+ ${e?`<div class="quick-action-grid" role="group" aria-label="Thao tác nhanh tiết học">
+  <button type="button" class="btn primary" data-action="quick-official-done" ${e.status==='DONE'||$state.savingOfficial?'disabled':''}>✓ Xác nhận đã dạy</button>
+  ${e.status==='OFF'?`<button type="button" class="btn soft" data-action="quick-cancel-off" ${$state.savingOfficial?'disabled':''}>↩ Hủy nghỉ dạy</button>`:`<button type="button" class="btn soft" data-action="toggle-quick-off" ${$state.savingOfficial?'disabled':''}>⏸ Nghỉ dạy</button>`}
+  ${e.kind==='MAIN'?`<button type="button" class="btn soft" data-action="start-replace-main" data-date="${esc(date)}" data-id="${esc(e.id)}">⇄ Thay tiết</button><button type="button" class="btn soft" data-action="start-move" data-date="${esc(date)}" data-id="${esc(e.id)}">✎ Đổi tiết</button>`:''}
+  <button type="button" class="btn soft" data-action="start-makeup-official" data-class="${esc(e.classId)}" data-subject="${esc(e.subject)}" data-stream="${esc(e.stream||'')}">＋ Tăng vượt / Bù</button>
+ </div>
+ <div id="quick-off-box" class="quick-off-box" ${$state.edit.showOffBox?'':'hidden'}>
+  <label for="quick-off-reason">Lý do nghỉ dạy (tùy chọn)</label>
+  <input id="quick-off-reason" maxlength="220" placeholder="Ví dụ: Nghỉ lễ, họp chuyên môn, ốm..." value="${esc(ch?.notes||'')}"/>
+  <div class="row-buttons"><button type="button" class="btn danger" data-action="quick-official-off" ${$state.savingOfficial?'disabled':''}>Xác nhận nghỉ tiết này</button></div>
+ </div>`:''}
+ ${e?`<details class="slot-history"><summary>🕘 Xem lịch sử điều chỉnh (${slotLogs.length})</summary>${slotLogs.length?slotLogs.map(l=>`<p><b>${esc(l.action)}</b>: ${esc(l.reason||l.entityId)}</p>`).join(''):'<p>Chưa có lịch sử chỉnh sửa cho tiết này.</p>'}</details>`:''}
  <div class="row-buttons manual-main-action"><button type="button" class="btn soft" data-action="${e&&e.kind==='MAIN'?'start-move':'start-main-add'}" ${e&&e.kind==='MAIN'?`data-id="${esc(e.id)}"`:''} data-date="${esc(date)}" data-shift="${esc(shift)}" data-period="${period}">${e&&e.kind==='MAIN'?'✎ Sửa tiết cố định cho các tuần sau':'＋ Thêm tiết chính khóa cố định hàng tuần'}</button></div>
  ${e&&e.kind==='MAIN'?`<div class="row-buttons main-entry-actions"><button class="btn danger" type="button" data-action="start-delete-main" data-date="${esc(date)}" data-id="${esc(e.id)}">🗑 Xóa tiết này</button><button class="btn soft" type="button" data-action="copy-main" data-date="${esc(date)}" data-id="${esc(e.id)}">⧉ Sao chép tiết</button></div>`:''}
  ${!e&&$state.clipboardMain?`<div class="row-buttons"><button class="btn primary" type="button" data-action="start-paste-main" data-date="${esc(date)}" data-shift="${esc(shift)}" data-period="${period}">📋 Dán ${esc($state.clipboardMain.subject)} ${esc(className($state.clipboardMain.classId))} vào ô này</button></div>`:''}
- <form id="edit-form"><div class="formgrid"><div class="wide"><label>Hành động</label><select id="edit-action">${options([...(e&&e.kind==='MAIN'?[['EDIT','Chỉnh nội dung / số tiết PPCT (chưa xác nhận đã dạy)'],['DONE','Đã dạy và hoàn thành PPCT'],['OFF','Nghỉ tiết (không tăng PPCT)']]:[]),['ADD','Thêm tiết dạy bù']],action)}</select></div>
+ ${action==='ADD'&&suggestion.lesson?`<div class="makeup-suggestion" role="status">💡 Đề xuất PPCT chưa dạy tiếp theo: <strong>Tiết ${esc(suggestion.lesson.period)} – ${esc(suggestion.lesson.title)}</strong></div>`:''}
+ <form id="edit-form"><div class="formgrid"><div class="wide"><label>Hành động</label><select id="edit-action">${options([...(e&&e.kind==='MAIN'?[['EDIT','Chỉnh nội dung / số tiết PPCT (chưa xác nhận đã dạy)'],['DONE','Đã dạy và hoàn thành PPCT'],['OFF','Nghỉ tiết (không tăng PPCT)']]:[]),['ADD','Thêm tiết tăng vượt / dạy bù chính thức']],action)}</select></div>
+ ${action==='ADD'?`<div><label for="edit-makeup-date">Ngày dạy bù / tăng vượt</label><input id="edit-makeup-date" type="date" value="${esc(date)}"></div><div><label for="edit-makeup-shift">Buổi</label><select id="edit-makeup-shift">${options([['S','Sáng'],['C','Chiều'],['T','Tối']],shift)}</select></div><div class="wide"><label for="edit-makeup-period">Tiết</label><select id="edit-makeup-period">${options(Array.from({length:shift==='T'?2:5},(_,i)=>[String(i+1),String(i+1)]),String(period))}</select></div>`:''}
  <div><label>Lớp chính khóa</label><select id="edit-class">${options(($state.data.classes||[]).map(c=>[c.id,`${c.name} (${c.id})`]),classId)}</select></div>
  <div><label>Môn</label><select id="edit-subject">${options([['Toán','Toán'],['Tin','Tin']],subject)}</select></div>
  <div><label>Mạch PPCT</label><select id="edit-stream">${options([['ĐS','Đại số'],['HH','Hình học'],['TIN','Tin học']],stream)}</select></div>
- <div class="wide"><label>Nội dung PPCT (không bắt buộc)</label><select id="edit-ppct"><option value="">Tự đề xuất theo tiến độ</option>${lessons.map(p=>`<option value="${esc(p.id)}" ${(ch?.ppctId||e?.ppct?.id)===p.id?'selected':''}>Tiết ${p.period}: ${esc(p.title).slice(0,86)}</option>`).join('')}</select></div>
+ <div class="wide"><label>Nội dung PPCT (không bắt buộc)</label><select id="edit-ppct"><option value="">Tự đề xuất theo tiến độ</option>${lessons.map(p=>`<option value="${esc(p.id)}" ${selectedPpctId===p.id?'selected':''}>Tiết ${p.period}: ${esc(p.title).slice(0,86)}</option>`).join('')}</select></div>
  <div class="wide"><label>Tên bài hiển thị (để trống = tên trong PPCT)</label><input id="edit-title" maxlength="350" value="${esc(ch?.titleOverride||'')}" placeholder="Sửa tên bài nếu cần, không làm thay đổi tài liệu PPCT gốc"></div>
  <div class="wide"><label>Phạm vi điều chỉnh</label><select id="edit-scope">${options([['one','A. Chỉ tiết này'],['following','B. Tính lại các tiết chưa dạy tiếp theo cùng lớp/mạch'],['future','C. Ghi nhớ quy tắc ĐS/HH cho các tuần sau']],ch?.scope||'following')}</select></div>
  <div class="wide"><label>Quy tắc ĐS/HH cho tuần sau (nếu chọn C, ví dụ: ĐS,ĐS,HH,ĐS)</label><input id="edit-pattern" placeholder="ĐS,ĐS,HH,ĐS" value="${esc(($state.data.ppct_overrides||[]).find(r=>r.classId===classId&&r.fromDate===addDays(monday(date),7))?.pattern?.join(',')||'')}" /><small class="formhint">Chỉ áp dụng khi số tiết từng mạch phù hợp PPCT của tuần. Không tự thay đổi các tiết đã xác nhận.</small></div>
  <div class="wide"><label>Lý do điều chỉnh</label><input id="edit-reason" maxlength="2000" placeholder="Ví dụ: Tiết đã hoàn thành trước kế hoạch"></div>
  <div class="wide"><label><input type="checkbox" id="edit-completed" ${ch?.completed?'checked':''}> Đã thực sự dạy và hoàn thành tiết PPCT này</label></div>
  <div class="wide"><label>Ghi chú</label><textarea id="edit-notes" rows="2">${esc(ch?.notes||'')}</textarea></div></div>
- <div class="modalactions"><button type="button" class="btn ghost" data-action="close-modal">Đóng</button>${ch?`<button type="button" class="btn ghost" data-action="undo-official" data-id="${esc(ch.id)}">↶ Hoàn tác gần nhất</button><button type="button" class="btn danger" data-action="clear-change">Hủy điều chỉnh</button>`:''}<button type="submit" class="btn primary">Lưu điều chỉnh</button></div></form></section></div>`;
+ <div class="modalactions"><button type="button" class="btn ghost" data-action="close-modal">Đóng</button>${ch?`<button type="button" class="btn ghost" data-action="undo-official" data-id="${esc(ch.id)}">↶ Hoàn tác gần nhất</button><button type="button" class="btn danger" data-action="clear-change">Hủy điều chỉnh</button>`:''}<button type="submit" class="btn primary" ${$state.savingOfficial?'disabled':''}>${$state.savingOfficial?'Đang lưu...':'Lưu điều chỉnh'}</button></div></form></section></div>`;
 }
 function fitWeekTable(){
  const focus=$state.fitWeek&&['calendar','extra','overview'].includes($state.view);document.body.classList.toggle('week-focus',focus);
@@ -708,7 +802,7 @@ async function saveBaseline(id){
   if(field){let error=field.querySelector('.baseline-error');if(!error){error=document.createElement('p');error.className='baseline-error';error.setAttribute('role','alert');field.appendChild(error);}
    error.textContent='Chưa lưu: '+err.message+' Lựa chọn đang hiển thị vẫn được giữ.';}
   console.error('BASELINE_WEEK_SAVE_FAILED',err);
- }finally{$state.baselineSavingId='';const button=document.querySelector(`[data-action="save-baseline"][data-id="${CSS.escape(id)}"]`);if(button){button.disabled=false;button.textContent='Lưu áp dụng từ tuần này';}}
+ }finally{$state.baselineSavingId='';const button=document.querySelector(`[data-action="save-baseline"][data-id="${CSS.escape(id)}"]`);const weekVal=document.getElementById(`base-week-${id}`)?.value||$state.week;const wkNum=schoolWeek(weekVal,$state.data?.school_weeks);if(button){button.disabled=false;button.textContent=`Lưu mốc PPCT – Áp dụng từ tuần ${wkNum>0?wkNum:fmt(weekVal)}`;}}
 }
 function updateBaselineEditor(id){
  const b=$state.data.baselines.find(x=>x.id===id),c=classById($state.data,b?.classId);if(!b||!c)return;
@@ -740,12 +834,18 @@ function updateBaselineWeek(id){
  const reference=week<=b.fromDate?seq[Math.max(0,Number(b.nextIndex)||0)]:progressAt($state.data,b.classId,b.subject,b.stream,addDays(week,-1)).next;
  const help=document.getElementById(`base-progress-ref-${id}`);
  if(help)help.textContent='Theo tiến độ trước tuần này: '+(reference?`T${reference.period}: ${reference.title}`:'Chưa có bài kế tiếp');
- const weekHelp=field?.querySelector('.baseline-help');if(weekHelp)weekHelp.textContent=`Các tuần trước ${fmt(week)} không bị thay đổi.`;
+ const wkNum=schoolWeek(week,$state.data?.school_weeks);
+ const weekHelp=field?.querySelector('.baseline-help');if(weekHelp)weekHelp.textContent=`Tuần ${wkNum>0?wkNum:'—'} · Các tuần trước ${fmt(week)} không bị thay đổi.`;
+ const saveBtn=field?.querySelector('[data-action="save-baseline"]');if(saveBtn&&!$state.baselineSavingId)saveBtn.textContent=`Lưu mốc PPCT – Áp dụng từ tuần ${wkNum>0?wkNum:fmt(week)}`;
 }
 
-async function writeOfficial(row,existing,rule=null,reason=''){
+async function writeOfficial(row,existing,rule=null,reason='',requestId=''){
  if($state.mode==='google'){
-  await callApi({op:'saveOfficialChange',row,expectedUpdatedAt:existing?.updatedAt||'',rule,reason});await pullGoogle();
+  const res=await callApi({op:'saveOfficialChange',row,expectedUpdatedAt:existing?.updatedAt||'',rule,reason,requestId});
+  if(res.verified!==true)throw Error('Google Sheets chưa xác nhận ghi dữ liệu điều chỉnh.');
+  await pullGoogle();
+  const saved=($state.data.changes||[]).find(x=>x.id===row.id);
+  if(!saved||saved.action!==row.action)throw Error('Đã ghi nhưng không đọc lại được điều chỉnh từ Google Sheets.');
  }else{
   const arr=$state.data.changes;const i=arr.findIndex(x=>x.id===row.id),old=i>=0?structuredClone(arr[i]):null;
   row.updatedAt=new Date().toISOString();if(i>=0)arr[i]=row;else arr.push(row);
@@ -755,14 +855,18 @@ async function writeOfficial(row,existing,rule=null,reason=''){
 }
 async function saveEdit(){
  if($state.mode!=='google')throw Error('Chỉ xem bản lưu. Cần đăng nhập để sửa chính khóa.');
- const {date,shift,period}=$state.edit,get=id=>$('#'+id)?.value;
+ if($state.savingOfficial)return;
+ const get=id=>$('#'+id)?.value;
  const action=get('edit-action'),scope=get('edit-scope')||'following';
+ const date=(action==='ADD'&&$('#edit-makeup-date')?.value)||$state.edit.date;
+ const shift=(action==='ADD'&&$('#edit-makeup-shift')?.value)||$state.edit.shift;
+ const period=Number((action==='ADD'&&$('#edit-makeup-period')?.value)||$state.edit.period);
  validateOfficialScope(scope,get('edit-pattern'));
- const existing=($state.data.changes||[]).find(x=>x.kind!=='EXTRA'&&x.date===date&&x.shift===shift&&Number(x.period)===Number(period));
+ const before=eventsForWeek($state.data,monday(date)).filter(e=>e.kind!=='EXTRA'&&e.date===date&&e.shift===shift&&Number(e.period)===Number(period));
+ const existing=findTeachingChange($state.data.changes,date,shift,period,before[0]?.id||'');
  const subject=get('edit-subject'),stream=subject==='Tin'?'TIN':get('edit-stream'),classId=get('edit-class');
  const cls=classById($state.data,classId);
  if(!cls||!cls.subjects.includes(subject))throw Error('Lớp không được phân công môn này');
- const before=eventsForWeek($state.data,monday(date)).filter(e=>e.kind!=='EXTRA'&&e.date===date&&e.shift===shift&&Number(e.period)===Number(period));
  if(action==='ADD'&&before.some(e=>e.status!=='OFF'&&e.changeId!==existing?.id))throw Error('Ô đã có tiết chính khóa');
  if(action!=='ADD'&&!before.some(e=>e.kind==='MAIN'))throw Error('Chỉ điều chỉnh nội dung tiết chính khóa đã có');
  if(action!=='OFF'&&tutoringForWeek($state.data,monday(date)).some(e=>e.date===date&&e.shift===shift&&Number(e.period)===Number(period)))throw Error('Trùng với suất dạy thêm. Chọn thời gian khác');
@@ -771,7 +875,7 @@ async function saveEdit(){
  if(completed&&!ppctId)throw Error('Tiết đã dạy phải chọn số tiết PPCT để thống kê chính xác');
  const seq=ppctSequence($state.data,cls.grade,subject,stream,classId),chosen=seq.find(p=>p.id===ppctId);
  if(ppctId&&!chosen)throw Error('Số tiết PPCT không thuộc môn/mạch/lớp đã chọn');
- const row={id:existing?.id||`C-${date}-${shift}${period}`,date,shift,period:Number(period),action,classId,subject,stream,kind:action==='ADD'?'MAKEUP':'MAIN',notes:get('edit-notes')||'',ppctId:action==='OFF'?'':ppctId,completed:action==='OFF'?false:completed,updatedAt:existing?.updatedAt||'',scope,titleOverride:get('edit-title')||''};
+ const row={id:existing?.id||`C-${date}-${shift}${period}`,date,shift,period:Number(period),action,classId,subject,stream,kind:action==='ADD'?'MAKEUP':'MAIN',notes:get('edit-notes')||'',ppctId:action==='OFF'?'':ppctId,completed:action==='OFF'?false:completed,updatedAt:existing?.updatedAt||'',scope,titleOverride:get('edit-title')||'',sourceSlotId:before[0]?.originalSlotId||before[0]?.id||''};
  const reason=get('edit-reason')||'';
  // Apply the weekly stream rule from NEXT Monday only. It never modifies confirmed historical cells.
  let rule=null;
@@ -785,8 +889,8 @@ async function saveEdit(){
   if(nextWeek.length){const ds=nextWeek.filter(e=>e.stream==='ĐS').length,hh=nextWeek.length-ds;if(pattern.filter(x=>x==='ĐS').length!==ds||pattern.filter(x=>x==='HH').length!==hh)throw Error(`Tuần kế tiếp theo PPCT có ${ds} ĐS + ${hh} HH. Hãy nhập đúng số lượng.`);}
  }
  const previous=$state.data.changes||[];
- const duplicated=previous.some(x=>x.id!==existing?.id&&x.classId===classId&&x.subject===subject&&x.stream===stream&&x.ppctId===ppctId&&x.completed&&completed&&ppctId);
- if(duplicated&&!window.confirm(`CẢNH BÁO: PPCT ${chosen?.period} đã được xác nhận ở tiết khác. Tiếp tục lưu nhưng thống kê chỉ tính một lần?`))return;
+ const duplicated=previous.find(x=>x.id!==existing?.id&&!isStructuralMainAction(x.action)&&x.action!=='OFF'&&x.action!=='CLEAR'&&x.kind!=='EXTRA'&&x.classId===classId&&x.subject===subject&&x.stream===stream&&x.ppctId===ppctId&&x.completed&&completed&&ppctId);
+ if(duplicated)throw Error(`Bài PPCT tiết ${chosen?.period||''} đã được xác nhận đã dạy vào ngày ${fmt(duplicated.date)}. Không thể xác nhận trùng hai lần.`);
  const baseline=$state.data.baselines.find(b=>b.classId===classId&&b.subject===subject&&b.stream===stream);
  const idx=seq.findIndex(x=>x.id===ppctId);
  const gap=completed&&baseline?.confirmed&&idx>Number(baseline.nextIndex)+previous.filter(x=>x.classId===classId&&x.subject===subject&&x.stream===stream&&x.completed).length;
@@ -797,7 +901,13 @@ async function saveEdit(){
  const forecastAfter=eventsForWeek(simulation,addDays(monday(date),7)).filter(e=>e.classId===classId&&e.subject===subject&&e.stream===stream).slice(0,4).map(e=>`T${e.ppct?.period||'—'}`).join(', ');
  const preview=`XEM TRƯỚC CHỈNH SỬA\nLớp ${className(classId)} · ${subject} ${stream}\n${fmt(date)}, ${shiftLabel(shift)} tiết ${period}\nPPCT: ${chosen?`tiết ${chosen.period} - ${chosen.title}`:'tự xác định'}\nTrạng thái: ${completed?'ĐÃ DẠY':action==='OFF'?'NGHỈ':'DỰ KIẾN'}\nPhạm vi: ${{one:'Chỉ tiết này',following:'Tính lại các tiết dự kiến tiếp theo',future:'Tính lại tiếp theo và ghi nhớ quy tắc từ tuần sau'}[scope]}\nTuần sau trước sửa: ${forecastBefore||'Không có'}\nTuần sau sau sửa: ${forecastAfter||'Không có'}${gap?'\n⚠ Chọn PPCT cách xa mốc đã xác nhận; cần kiểm tra các tiết còn thiếu.':''}\n\nCác tiết đã xác nhận của lớp khác/mạch khác không thay đổi. Xác nhận lưu?`;
  if(!window.confirm(preview))return;
- await writeOfficial(row,existing,rule,reason);$state.edit=null;notify('Đã lưu điều chỉnh và cập nhật đề xuất cho các tiết chưa dạy. Vào Thống kê tiến độ để xem nhanh/chậm.');
+ const requestId=$state.edit.requestId||newRequestId();$state.edit.requestId=requestId;
+ $state.savingOfficial=true;
+ const btn=$('#edit-form [type=submit]');if(btn){btn.disabled=true;btn.textContent='Đang lưu...';}
+ try{
+  await writeOfficial(row,existing,rule,reason,requestId);$state.edit=null;
+  notify('✓ Đã lưu, xác minh trên Google Sheets và cập nhật đề xuất PPCT.');
+ }finally{$state.savingOfficial=false;if(btn?.isConnected){btn.disabled=false;btn.textContent='Lưu điều chỉnh';}}
 }
 async function sendExtraMutation(action,row,current,form,extra={}){
  if($state.mode!=='google')throw Error('Google Sheets chưa kết nối. Vui lòng đăng nhập hoặc đồng bộ trước khi lưu.');
@@ -851,6 +961,9 @@ async function saveExtra(){
  if($state.mode!=='google')throw Error('Chỉ xem bản lưu. Cần đăng nhập để lưu Dạy thêm.');
  const form=$('#extra-form');if(!form||$state.savingExtra)return;
  const {date,shift,period}=$state.edit;
+ const targetDate=$('#extra-target-date')?.value||date;
+ const targetShift=$('#extra-target-shift')?.value||shift;
+ const targetPeriod=Number($('#extra-target-period')?.value||period);
  const classIds=[...document.querySelectorAll('[data-extra-class]:checked')].map(el=>el.dataset.extraClass);
  const customGroups=parseGroups($('#extra-free-classes')?.value);
  const groups=parseGroups([...classIds,...customGroups]);
@@ -860,20 +973,20 @@ async function saveExtra(){
  if(!Number.isInteger(lessonNumber)||lessonNumber<1||lessonNumber>9999)throw Error('Số buổi phải từ 1 đến 9999.');
  const startTime=$('#extra-start-time')?.value||'',endTime=$('#extra-end-time')?.value||'';
  if(startTime&&endTime&&startTime>=endTime)throw Error('Giờ kết thúc phải sau giờ bắt đầu.');
- const all=[...eventsForWeek($state.data,monday(date)).filter(e=>e.kind!=='EXTRA'),...tutoringForWeek($state.data,monday(date))];
+ const all=[...eventsForWeek($state.data,monday(targetDate)).filter(e=>e.kind!=='EXTRA'),...tutoringForWeek($state.data,monday(targetDate))];
  const current=tutoringForWeek($state.data,monday(date)).find(e=>e.date===date&&e.shift===shift&&Number(e.period)===Number(period));
- const other=all.filter(e=>e.status!=='OFF'&&e.id!==current?.id&&extraSlotOverlap({date,shift,period,startTime,endTime},e));
+ const other=all.filter(e=>e.status!=='OFF'&&e.id!==current?.id&&extraSlotOverlap({date:targetDate,shift:targetShift,period:targetPeriod,startTime,endTime},e));
  if(other.length&&!window.confirm('⚠ Có '+other.length+' tiết hoặc suất khác trùng thời gian. Hệ thống sẽ giữ nguyên lịch cũ và hiển thị cảnh báo. Vẫn lưu?'))return;
  const repeatRule=current?.recurring?'weekly':$('#extra-frequency')?.value||'weekly';
  const endDate=repeatRule==='until'?$('#extra-end-date')?.value||'':'';
- if(repeatRule==='until'&&(!endDate||endDate<date))throw Error('Hãy chọn ngày kết thúc không trước ngày bắt đầu.');
- const row={date,shift,period:Number(period),subject:$('#extra-subject').value,groups,classIds,customGroups,
+ if(repeatRule==='until'&&(!endDate||endDate<targetDate))throw Error('Hãy chọn ngày kết thúc không trước ngày bắt đầu.');
+ const row={date:targetDate,shift:targetShift,period:Number(targetPeriod),subject:$('#extra-subject').value,groups,classIds,customGroups,
   lessonTitle:$('#extra-lesson-title').value.trim(),notes:$('#extra-notes').value.trim(),startTime,endTime,
   repeatRule,endDate,lessonNumber,teachingStatus:$('#extra-teaching-status')?.value||'PLANNED',completed:$('#extra-teaching-status')?.value==='DONE'};
  let action='CREATE';
  if(!current){
-  const matches=($state.data.extra_patterns||[]).filter(p=>p.active!==false&&Number(p.day)===dayNumber(date)&&p.shift===shift&&Number(p.period)===Number(period)&&(!p.toDate||p.toDate>=date));
-  const existing=matches.find(p=>p.fromDate>date);
+  const matches=($state.data.extra_patterns||[]).filter(p=>p.active!==false&&Number(p.day)===dayNumber(targetDate)&&p.shift===targetShift&&Number(p.period)===Number(targetPeriod)&&(!p.toDate||p.toDate>=targetDate));
+  const existing=matches.find(p=>p.fromDate>targetDate);
   if(existing){
    throw Error(`Suất này đã có lịch lặp bắt đầu ${fmt(existing.fromDate)} (${parseGroups(existing.groups).join(', ')||'chưa có nhóm'}). Không thể tạo thêm lịch lặp chồng thời gian. Hãy mở Danh sách dạy thêm để sửa lịch cũ hoặc chọn Chỉ một tuần.`);
   }
@@ -882,7 +995,7 @@ async function saveExtra(){
  const saveBtn=form.querySelector('[type=submit]'),status=$('#extra-status');
  $state.savingExtra=true;saveBtn.disabled=true;saveBtn.textContent='Đang ghi & xác nhận...';status.textContent='Đang lưu lên máy chủ và kiểm tra bản ghi.';
  try{
-  const response=await sendExtraMutation(action,row,current,form);
+  const response=await sendExtraMutation(action,row,current,form,{date});
   $state.edit=null;
   notify(($state.mode==='google'?'✓ Đã lưu và xác nhận trên Google Sheets. ':'⚠ Chỉ lưu thử trên thiết bị này. ')+`Mã: ${response.entityId}. Lịch dạy thêm độc lập PPCT.`);
  }finally{$state.savingExtra=false;if(saveBtn.isConnected){saveBtn.disabled=false;saveBtn.textContent='Lưu suất dạy thêm';}}
@@ -904,10 +1017,43 @@ async function deleteExtra(){
  await sendExtraMutation(action,row,current,form);
  $state.edit=null;notify('Đã ghi thay đổi lịch dạy thêm. Lịch chính khóa và PPCT không bị ảnh hưởng.');
 }
-async function clearEdit(){const {date,shift,period}=$state.edit;const existing=($state.data.changes||[]).find(x=>x.kind!=='EXTRA'&&x.date===date&&x.shift===shift&&x.period===Number(period));if(!existing)return;
+async function clearEdit(){const {date,shift,period}=$state.edit;const events=eventsForWeek($state.data,monday(date)).filter(e=>e.kind!=='EXTRA'&&e.date===date&&e.shift===shift&&e.period===Number(period));const existing=findTeachingChange($state.data.changes,date,shift,period,events[0]?.id||'');if(!existing)return;
  const row={...existing,action:'CLEAR',completed:false,notes:'Đã hủy điều chỉnh',ppctId:'',scope:'one',titleOverride:''};
  if(!window.confirm('Trả ô này về lịch chính khóa gốc? Lịch sử điều chỉnh sẽ được giữ lại.'))return;
- await writeOfficial(row,existing,null,'Hủy điều chỉnh');$state.edit=null;notify('Đã trả ô về lịch gốc, có thể hoàn tác trong lịch sử.');}
+ await writeOfficial(row,existing,null,'Hủy điều chỉnh',$state.edit.requestId||newRequestId());$state.edit=null;notify('Đã trả ô về lịch gốc và tính lại PPCT các tiết chưa dạy.');}
+async function quickOfficialStatus(kind){
+ if($state.mode!=='google')throw Error('Cần đăng nhập Google Sheets để lưu thay đổi.');
+ if($state.savingOfficial)return;
+ const {date,shift,period}=$state.edit;
+ const event=eventsForWeek($state.data,monday(date)).filter(e=>e.kind!=='EXTRA'&&e.date===date&&e.shift===shift&&Number(e.period)===Number(period))[0];
+ if(!event)throw Error('Không tìm thấy tiết học trong tuần đang xem.');
+ const existing=findTeachingChange($state.data.changes,date,shift,period,event.id);
+ const stream=event.subject==='Tin'?'TIN':(event.stream||'ĐS');
+ const requestId=$state.edit.requestId||newRequestId();$state.edit.requestId=requestId;
+ $state.savingOfficial=true;
+ try{
+  if(kind==='DONE'){
+   const ppctId=event.ppct?.id||suggestNextPpct($state.data,event.classId,event.subject,stream,date).lesson?.id||'';
+   if(!ppctId)throw Error('Chưa xác định được tiết PPCT cho buổi học này.');
+   const dup=($state.data.changes||[]).find(x=>x.id!==existing?.id&&!isStructuralMainAction(x.action)&&x.action!=='OFF'&&x.action!=='CLEAR'&&x.kind!=='EXTRA'&&x.classId===event.classId&&x.subject===event.subject&&x.stream===stream&&x.ppctId===ppctId&&x.completed===true);
+   if(dup)throw Error(`Bài PPCT này đã được xác nhận đã dạy vào ngày ${fmt(dup.date)}. Không thể xác nhận trùng hai lần.`);
+   const row={id:existing?.id||`C-${date}-${shift}${period}`,date,shift,period:Number(period),action:'DONE',classId:event.classId,subject:event.subject,stream,kind:event.kind==='MAKEUP'?'MAKEUP':'MAIN',notes:existing?.notes||'',ppctId,completed:true,updatedAt:existing?.updatedAt||'',scope:'following',titleOverride:existing?.titleOverride||'',sourceSlotId:event.originalSlotId||event.id||''};
+   await writeOfficial(row,existing,null,'Xác nhận đã dạy',requestId);
+   $state.edit=null;return notify(`✓ Đã xác nhận đã dạy ${event.subject} ${className(event.classId)} (PPCT ${event.ppct?.period||''}).`);
+  }
+  if(kind==='OFF'){
+   const reason=($('#quick-off-reason')?.value||'').trim()||'Nghỉ dạy';
+   const row={id:existing?.id||`C-${date}-${shift}${period}`,date,shift,period:Number(period),action:'OFF',classId:event.classId,subject:event.subject,stream,kind:event.kind==='MAKEUP'?'MAKEUP':'MAIN',notes:reason,ppctId:'',completed:false,updatedAt:existing?.updatedAt||'',scope:'following',titleOverride:'',sourceSlotId:event.originalSlotId||event.id||''};
+   await writeOfficial(row,existing,null,reason,requestId);
+   $state.edit=null;return notify(`✓ Đã ghi nhận Nghỉ dạy ${event.subject} ${className(event.classId)} ngày ${fmt(date)}. Bài PPCT tự động chuyển sang tiết hợp lệ tiếp theo.`);
+  }
+  if(kind==='CANCEL_OFF'&&existing){
+   const row={...existing,action:'CLEAR',completed:false,notes:'Hủy trạng thái nghỉ dạy',ppctId:'',scope:'one',titleOverride:''};
+   await writeOfficial(row,existing,null,'Hủy nghỉ dạy',requestId);
+   $state.edit=null;return notify('✓ Đã hủy trạng thái nghỉ và tính lại chuỗi PPCT, giữ nguyên các tiết đã xác nhận.');
+  }
+ }finally{$state.savingOfficial=false;}
+}
 async function undoOfficial(id){
  if(!window.confirm('Hoàn tác lần chỉnh sửa gần nhất của ô này?'))return;
  if($state.mode==='google'){await callApi({op:'undoOfficialChange',id});await pullGoogle();}
@@ -941,7 +1087,7 @@ async function doAction(target){const a=target.dataset.action;if(!a)return;
   if($state.mode!=='google')throw Error('Ứng dụng đang ở chế độ dùng thử, không phải Google Sheets. Vào Cấu hình & dữ liệu để đăng nhập máy chủ Production.');
   await pullGoogle();
   const count=eventsForWeek($state.data,$state.week).length;
-  return notify(`Đồng bộ thành công: ${$state.data.slots.length} tiết gốc, tuần 10 hiển thị ${count} tiết. ${count===0?'Cần kiểm tra phiên bản hoặc định dạng dữ liệu.':''}`);
+  return notify(`Đồng bộ thành công: ${$state.data.slots.length} tiết gốc, tuần ${schoolWeek($state.week,$state.data?.school_weeks)} hiển thị ${count} tiết. ${count===0?'Cần kiểm tra phiên bản hoặc định dạng dữ liệu.':''}`);
  }
  if(a==='toggle-drawer'){$state.drawerOpen=!$state.drawerOpen;return render();}
  if(a==='close-drawer'){$state.drawerOpen=false;return render();}
@@ -956,10 +1102,28 @@ async function doAction(target){const a=target.dataset.action;if(!a)return;
  if(a==='clear-notice'){$state.notice='';return render();}
  if(a==='open-settings'){$state.view='settings';return render();}
  if($state.mode==='cached'&&['delete-extra','save-baseline','save-version','clear-change','undo-official','bootstrap','prepare-version','parse-excel','remove-draft-slot'].includes(a))throw Error('Chỉ được xem bản lưu. Hãy đăng nhập để chỉnh sửa.');
- if(a==='prev-week'||a==='next-week'){$state.week=addDays($state.week,a==='prev-week'?-7:7);return render();}
- if(a==='today'){$state.week=monday(new Date().toISOString().slice(0,10));return render();}
+ if(a==='prev-week'||a==='next-week'){$state.week=addDays($state.week,a==='prev-week'?-7:7);$state.newWeekAvailable='';return render();}
+ if(a==='today'){$state.realToday=vietnamDate();$state.realWeek=currentSchoolWeekMonday(new Date(),$state.data);$state.week=$state.realWeek;$state.dayIndex=dayNumber($state.realToday);$state.newWeekAvailable='';return render();}
+ if(a==='toggle-missing-positions'){$state.missingExpanded=!$state.missingExpanded;return render();}
+ if(a==='view-week-history'){$state.edit={type:'history',classId:target.dataset.class||'',subject:target.dataset.subject||'',weekStart:$state.week};return render();}
+ if(a==='add-missing-slot'){if($state.mode!=='google')throw Error('Cần đăng nhập Google Sheets để thêm tiết');$state.edit={type:'addMain',date:target.dataset.date||$state.week,shift:target.dataset.shift||'S',period:Number(target.dataset.period)||1,sourceSlotId:'',requestId:newRequestId(),prefill:{classId:target.dataset.class,subject:target.dataset.subject,stream:target.dataset.subject==='Tin'?'TIN':''}};return render();}
+ if(a==='ack-missing-slot'){
+  if($state.mode!=='google')throw Error('Cần đăng nhập Google Sheets để xác nhận');
+  const clsId=target.dataset.class,subj=target.dataset.subject;
+  const note=window.prompt(`Xác nhận hủy/nghỉ theo kế hoạch cho ${subj} ${className(clsId)} trong tuần ${schoolWeek($state.week,$state.data?.school_weeks)}?\nNhập lý do (ví dụ: Nghỉ lễ / Hoạt động trường):`,'Nghỉ theo kế hoạch nhà trường');
+  if(note===null)return;
+  const row={id:`ACK-${$state.week}-${clsId}-${subj}`,date:$state.week,shift:'S',period:1,action:'ACK_MISSING',classId:clsId,subject:subj,stream:subj==='Tin'?'TIN':'',kind:'MAIN',notes:note.trim()||'Nghỉ theo kế hoạch',ppctId:'',completed:false,updatedAt:'',scope:'one',titleOverride:''};
+  await writeOfficial(row,null,null,row.notes,newRequestId());
+  return notify(`✓ Đã xác nhận kế hoạch cho ${subj} ${className(clsId)} tuần ${schoolWeek($state.week,$state.data?.school_weeks)}.`);
+ }
+ if(a==='toggle-quick-off'){if($state.edit){$state.edit.showOffBox=!$state.edit.showOffBox;return render();}}
+ if(a==='quick-official-done')return await quickOfficialStatus('DONE');
+ if(a==='quick-official-off')return await quickOfficialStatus('OFF');
+ if(a==='quick-cancel-off')return await quickOfficialStatus('CANCEL_OFF');
+ if(a==='start-replace-main'){if($state.mode!=='google')throw Error('Cần đăng nhập Google Sheets để thay tiết');$state.edit={type:'move',defaultAction:'REPLACE',date:target.dataset.date,sourceSlotId:target.dataset.id,requestId:newRequestId()};return render();}
+ if(a==='start-makeup-official'){if($state.mode!=='google')throw Error('Cần đăng nhập Google Sheets để thêm dạy bù');$state.edit={...$state.edit,type:'official',makeupMode:true,prefill:{classId:target.dataset.class,subject:target.dataset.subject,stream:target.dataset.stream},requestId:newRequestId()};return render();}
  if(a==='start-main-add'){if($state.mode!=='google')throw Error('Cần đăng nhập để thêm tiết cố định');$state.edit={type:'addMain',date:target.dataset.date,shift:target.dataset.shift,period:Number(target.dataset.period),sourceSlotId:'',requestId:newRequestId()};return render();}
- if(a==='start-move'){if($state.mode!=='google')throw Error('Cần đăng nhập Google Sheets để sửa tiết');$state.edit={type:'move',date:target.dataset.date,sourceSlotId:target.dataset.id,requestId:newRequestId()};return render();}
+ if(a==='start-move'){if($state.mode!=='google')throw Error('Cần đăng nhập Google Sheets để sửa tiết');$state.edit={type:'move',defaultAction:'EDIT',date:target.dataset.date,sourceSlotId:target.dataset.id,requestId:newRequestId()};return render();}
  if(a==='start-delete-main'){if($state.mode!=='google')throw Error('Cần đăng nhập Google Sheets để xóa tiết');$state.edit={type:'deleteMain',date:target.dataset.date,sourceSlotId:target.dataset.id,requestId:newRequestId()};return render();}
  if(a==='confirm-delete-main')return await saveMainDelete();
  if(a==='copy-main'){
@@ -1016,7 +1180,7 @@ async function doAction(target){const a=target.dataset.action;if(!a)return;
  if(a==='check-pending-extra'){await pullGoogle();await checkPendingExtra();return notify($state.extraPending?'Yêu cầu đã ghi hoặc đang chờ xác minh; kiểm tra chi tiết trên danh sách dạy thêm.':'Đã đồng bộ xong yêu cầu dạy thêm.');}
  if(a==='probe-extra'){if($state.mode!=='google')throw Error('Hãy kết nối Google Sheets trước.');await probeExtraServer();return notify(`✓ Apps Script ${$state.extraServerVersion} đã hỗ trợ lưu dạy thêm. Có thể nhập và chỉnh sửa suất.`);}
  if(a==='diagnose-extra'){if($state.mode!=='google')throw Error('Chưa kết nối Google Sheets');const r=await callApi({op:'diagnoseExtra'});return notify(`Google Sheets đang lưu ${r.patternCount} mẫu dạy thêm lặp và ${r.sessionCount} buổi/ngoại lệ. Yêu cầu ghi nhận: ${r.requestCount}.`);}
- if(a==='backup')return saveFile(`SmartTKB_sao_luu_${new Date().toISOString().slice(0,10)}.json`,JSON.stringify($state.data,null,2),'application/json');
+ if(a==='backup')return saveFile(`SmartTKB_sao_luu_${vietnamToday()}.json`,JSON.stringify($state.data,null,2),'application/json');
  if(a==='save-baseline')return await saveBaseline(target.dataset.id);
  if(a==='save-math-rule'){
   if($state.mode!=='google')throw Error('Cần kết nối Google Sheets');
@@ -1076,12 +1240,15 @@ document.addEventListener('change',e=>{
  const table={'f-class':'filterClass','f-shift':'filterShift','f-subject':'filterSubject','f-kind':'filterKind','f-stream':'filterStream','ppct-grade':'ppctGrade','ppct-subject':'ppctSubject','ppct-stream':'ppctStream','stats-class':'statsClass','stats-subject':'statsSubject','stats-stream':'statsStream','stats-date':'statsDate','stats-period':'statsPeriod'};
  if(table[e.target.id]){$state[table[e.target.id]]=e.target.value;if(e.target.id.startsWith('f-'))$state.drawerOpen=false;render();}
  const drawerStats={'drawer-stats-period':'statsPeriod','drawer-stats-date':'statsDate','drawer-stats-class':'statsClass','drawer-stats-subject':'statsSubject','drawer-stats-stream':'statsStream'};
- const drawerExtra={'drawer-extra-grade':'extraGrade','drawer-extra-letter':'extraLetter','drawer-extra-period':'extraPeriod','drawer-extra-day':'extraDay','drawer-extra-shift':'extraShift'};
+ const drawerExtra={'drawer-extra-grade':'extraGrade','drawer-extra-letter':'extraLetter','drawer-extra-period':'extraPeriod','drawer-extra-day':'extraDay','drawer-extra-shift':'extraShift','drawer-extra-status':'extraStatusFilter'};
  if(drawerStats[e.target.id]||drawerExtra[e.target.id]){$state[drawerStats[e.target.id]||drawerExtra[e.target.id]]=e.target.value;$state.drawerOpen=false;render();return;}
+ if(e.target.id==='baseline-filter'){$state.baselineFilter=e.target.value;return render();}
  if(e.target.id==='extra-period'){$state.extraPeriod=e.target.value;return render();}
  if(e.target.id==='extra-day'){$state.extraDay=e.target.value;return render();}
  if(e.target.id==='extra-shift'){$state.extraShift=e.target.value;return render();}
+ if(e.target.id==='extra-status-filter'){$state.extraStatusFilter=e.target.value;return render();}
  if(['move-class','move-subject','move-shift'].includes(e.target.id))updateMainFormUI(e.target.id);
+ if(e.target.id==='edit-makeup-shift'&&$('#edit-makeup-period')){const cnt=e.target.value==='T'?2:5;const cur=Math.min(Number($('#edit-makeup-period').value)||1,cnt);$('#edit-makeup-period').innerHTML=options(Array.from({length:cnt},(_,i)=>[String(i+1),String(i+1)]),String(cur));}
  if(e.target.closest('#extra-form')){delete e.target.form.dataset.requestId;updateExtraFormUI();}
  if(e.target.id==='extra-frequency')updateExtraFormUI();
  if(e.target.id==='only-extra'){$state.onlyExtra=e.target.checked;$state.drawerOpen=false;render();}
@@ -1090,11 +1257,14 @@ document.addEventListener('change',e=>{
   // The next render refreshes PPCT choices for the selected class/subject/stream; preserve edited selections.
   const classId=$('#edit-class').value,subject=$('#edit-subject').value,stream=subject==='Tin'?'TIN':$('#edit-stream').value;
   const cls=classById($state.data,classId),seq=ppctSequence($state.data,cls?.grade,subject,stream,classId);
-  const dropdown=$('#edit-ppct');dropdown.innerHTML='<option value="">Tự đề xuất theo tiến độ</option>'+seq.map(p=>`<option value="${esc(p.id)}">Tiết ${p.period}: ${esc(p.title)}</option>`).join('');
+  const sugg=suggestNextPpct($state.data,classId,subject,stream,$('#edit-makeup-date')?.value||$state.edit?.date);
+  const dropdown=$('#edit-ppct');dropdown.innerHTML='<option value="">Tự đề xuất theo tiến độ</option>'+seq.map(p=>`<option value="${esc(p.id)}" ${$('#edit-action')?.value==='ADD'&&sugg.lesson?.id===p.id?'selected':''}>Tiết ${p.period}: ${esc(p.title)}</option>`).join('');
  }
 });
 document.addEventListener('input',e=>{if(e.target.closest('#extra-form')){delete e.target.form.dataset.requestId;updateExtraFormUI();}if(['extra-list-search','drawer-extra-list-search'].includes(e.target.id)){$state.extraListQuery=e.target.value;const id=e.target.id;const pos=e.target.selectionStart;render();const input=$('#'+id);input?.focus();input?.setSelectionRange(pos,pos);}if(e.target.id==='ppct-query'){$state.ppctQuery=e.target.value;const pos=e.target.selectionStart;render();const input=$('#ppct-query');input?.focus();input?.setSelectionRange(pos,pos);}});
 document.addEventListener('submit',async e=>{if(!['edit-form','extra-form','move-form'].includes(e.target.id))return;e.preventDefault();try{if(e.target.id==='extra-form')await saveExtra();else if(e.target.id==='move-form')await saveMove();else await saveEdit();}catch(err){console.error(err);if(e.target.id==='extra-form'){const box=$('#extra-error');if(box){box.hidden=false;box.textContent='Không thể lưu dạy thêm'+(err.code?' ['+err.code+']':'')+': '+err.message+' (Web '+FRONTEND_VERSION+' / API '+($state.apiVersion||'?')+' / GAS '+($state.extraServerVersion||'?')+').';}const state=$('#extra-status');if(state)state.textContent='Nội dung thầy vừa nhập vẫn được giữ nguyên để sửa hoặc thử lại.';}else if(e.target.id==='move-form'){const box=$('#main-error');if(box){box.hidden=false;box.textContent='Không lưu được: '+err.message+' (Web '+FRONTEND_VERSION+', API '+($state.apiVersion||'?')+'). Nội dung đã nhập được giữ nguyên.';}else notify('Lỗi: '+err.message);}else notify('Lỗi: '+err.message);}});
+setInterval(checkWeekRollover,30000);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkWeekRollover();});
 init().catch(err=>{$('#app').innerHTML=`<p class="fatal">Không khởi động được ứng dụng: ${esc(err.message)}</p>`;});
 
 // V1.7.3: selectors are delegated so they survive rerenders.

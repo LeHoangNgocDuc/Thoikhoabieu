@@ -2,7 +2,7 @@
  * Script properties: SMART_TKB_API_KEY (must match GAS_API_KEY in Vercel).
  * Deploy > New deployment > Web app > Execute as me > Anyone.
  */
-const SMART_TKB_SERVER_VERSION='1.8.4';
+const SMART_TKB_SERVER_VERSION='1.9.0';
 const EXTRA_OPS=['CREATE','EDIT_ONCE','EDIT_FUTURE','EDIT_ALL','CONVERT_ONCE','CANCEL_ONCE','STOP_FUTURE','DELETE_SERIES','DELETE_ONE'];
 const TABLES={
   classes:['id','name','grade','subjects'],
@@ -33,11 +33,11 @@ function doPost(e){
    initSheets_();
    if(body.op==='load')return json_({ok:true,data:readAll_(),apiVersion:SMART_TKB_SERVER_VERSION});
    if(body.op==='probeExtra')return json_({ok:true,apiVersion:SMART_TKB_SERVER_VERSION,extraWrites:true,
-    supportedActions:EXTRA_OPS,verifiedMainWrites:true,supportedMainActions:['ADD','EDIT','COPY','DELETE','REPLACE'],mainScopes:['one','future'], tables:{extraPatterns:read_('extra_patterns').length,extraSessions:read_('extra_sessions').length,extraRequests:read_('extra_requests').length},
+    supportedActions:EXTRA_OPS,verifiedMainWrites:true,verifiedOfficialWrites:true,verifiedBaselineRevisions:true,extraMoveSupported:true,supportedMainActions:['ADD','EDIT','COPY','DELETE','REPLACE'],mainScopes:['one','future'], tables:{extraPatterns:read_('extra_patterns').length,extraSessions:read_('extra_sessions').length,extraRequests:read_('extra_requests').length},
     sourceSheetName:SpreadsheetApp.getActiveSpreadsheet().getName(),
     sourceSheetIdTail:SpreadsheetApp.getActiveSpreadsheet().getId().slice(-6),
-    capability:'mutateExtra:verified-readback:v1',
-    message:'Apps Script V1.8.0 có xác minh dữ liệu và lịch lặp',verifiedWrites:true});
+    capability:'mutateExtra:verified-readback:v2',
+    message:'Apps Script V1.9.0 có xác minh dữ liệu, mốc PPCT, nghỉ dạy và lịch lặp',verifiedWrites:true});
    if(body.op==='mutateExtra')return json_(mutateExtra_(body));
    if(body.op==='extraStatus')return json_(extraStatus_(body.requestId));
    if(body.op==='listExtra')return json_(extraList_(body.week));
@@ -311,16 +311,23 @@ function endExtraPattern_(id,fromDate){
 // V1.5 official changes: use single audited API operation instead of direct writes.
 function audit_(entry){appendBatch_('audit_log',[{id:Utilities.getUuid(),at:String(Date.now()),actor:'Lê Hoàng Ngọc Đức',...entry}]);}
 function same_(table,a,b){return JSON.stringify(encode_(table,a||{}).map(String))===JSON.stringify(encode_(table,b||{}).map(String));}
+function isStructuralOfficialAction_(action){
+ const a=String(action||'');
+ return a.indexOf('MAIN_')===0||a==='CLEAR'||a==='ACK_MISSING';
+}
 function officialRow_(body){
  const row=body.row;
  assert_(row&&typeof row==='object','Thiếu dữ liệu điều chỉnh');
  validateBatch_('changes',[row]);
- assert_(['EDIT','DONE','OFF','ADD','CLEAR','MOVE'].includes(row.action),'Thao tác chính khóa không hợp lệ');
+ assert_(['EDIT','DONE','OFF','ADD','CLEAR','MOVE','ACK_MISSING'].includes(row.action),'Thao tác chính khóa không hợp lệ');
  assert_(row.kind==='MAIN'||row.kind==='MAKEUP','Không được lưu dạy thêm vào chính khóa');
  assert_(typeof row.classId==='string'&&row.classId.length<=80,'Lớp không hợp lệ');
  assert_(typeof row.notes==='string'&&row.notes.length<=2000,'Ghi chú quá dài');
  assert_(typeof row.titleOverride==='string'&&row.titleOverride.length<=350,'Tên bài quá dài');
  assert_(['one','following','future'].includes(row.scope),'Phạm vi không hợp lệ');
+ if(row.action==='ACK_MISSING'){
+  assert_(row.scope==='one'&&!row.completed&&!row.ppctId,'Xác nhận thiếu tiết chỉ ghi chú cho tuần đang xem');
+ }
  if(row.action==='MOVE'){
   assert_(row.scope==='one'&&!row.completed&&!row.ppctId,'Dời lịch chỉ áp dụng cho một ngày, không thay đổi tiến độ PPCT');
   assert_(/^\d{4}-\d{2}-\d{2}$/.test(String(row.moveDate||'')),'Ngày đến không hợp lệ');
@@ -340,7 +347,11 @@ function officialRow_(body){
  const cls=read_('classes').find(x=>x.id===row.classId);
  assert_(cls,'Không tìm thấy lớp');
  assert_(Array.isArray(cls.subjects)&&cls.subjects.includes(row.subject),'Lớp không học môn được chọn');
- assert_(row.subject==='Tin'?row.stream==='TIN':['ĐS','HH'].includes(row.stream),'Mạch không hợp lệ');
+ if(row.action==='ACK_MISSING'){
+  assert_(row.subject==='Tin'?['','TIN'].includes(row.stream):['','ĐS','HH'].includes(row.stream),'Mạch không hợp lệ');
+ }else{
+  assert_(row.subject==='Tin'?row.stream==='TIN':['ĐS','HH'].includes(row.stream),'Mạch không hợp lệ');
+ }
  if(row.ppctId){const ppct=read_('ppct').find(x=>x.id===row.ppctId);
    assert_(ppct&&Number(ppct.grade)===Number(cls.grade)&&ppct.subject===row.subject&&ppct.stream===row.stream,'Tiết PPCT không thuộc lớp/môn/mạch này');}
  if(row.completed&&row.action!=='OFF')assert_(row.ppctId,'Tiết đã hoàn thành phải có mã PPCT để thống kê chính xác');
@@ -348,9 +359,20 @@ function officialRow_(body){
 }
 function saveOfficialChange_(body){
  const row=officialRow_(body),sheet=SpreadsheetApp.getActiveSpreadsheet().getSheetByName('changes');
+ const reqId=String(body.requestId||'').replace(/[^a-zA-Z0-9._:-]/g,'').slice(0,70);
  const previous=read_('changes'),index=previous.findIndex(x=>x.id===row.id),old=index>=0?previous[index]:null;
+ if(reqId&&old){
+  const matchedLog=read_('audit_log').some(a=>a.entityType==='changes'&&a.entityId===row.id&&String(a.reason||'').indexOf('[req:'+reqId+']')>=0);
+  if(matchedLog)return {ok:true,verified:true,alreadySaved:true,changeId:old.id,updatedAt:old.updatedAt,message:'Yêu cầu đã được ghi trước đó'};
+ }
  assert_(String(old?.updatedAt||'')===String(body.expectedUpdatedAt||''),'Dữ liệu vừa được sửa từ phiên khác. Hãy tải lại trang trước khi lưu');
- assert_(!previous.some(x=>x.id!==row.id&&x.date===row.date&&x.shift===row.shift&&Number(x.period)===Number(row.period)&&(row.action!=='MOVE'||x.action!=='MOVE')),'Có điều chỉnh khác cùng ô');
+ if(!isStructuralOfficialAction_(row.action)){
+  assert_(!previous.some(x=>x.id!==row.id&&!isStructuralOfficialAction_(x.action)&&x.date===row.date&&x.shift===row.shift&&Number(x.period)===Number(row.period)&&(row.action!=='MOVE'||x.action!=='MOVE')&&(!row.sourceSlotId||!x.sourceSlotId||x.sourceSlotId===row.sourceSlotId)),'Có điều chỉnh khác cùng ô');
+ }
+ if(row.completed===true&&row.action!=='OFF'&&row.action!=='CLEAR'&&row.ppctId){
+  const dup=previous.find(x=>x.id!==row.id&&x.completed===true&&x.action!=='OFF'&&x.action!=='CLEAR'&&!isStructuralOfficialAction_(x.action)&&x.kind!=='EXTRA'&&x.classId===row.classId&&x.subject===row.subject&&x.stream===row.stream&&x.ppctId===row.ppctId);
+  assert_(!dup,'Bài PPCT này đã được xác nhận đã dạy vào ngày '+(dup?dup.date:'')+'. Không thể xác nhận trùng hai lần.');
+ }
  const rule=body.rule||null;let oldRule=null,ruleSheet=null,ruleIdx=-1;
  if(rule){
   assert_(row.subject==='Toán'&&row.scope==='future','Chỉ áp dụng quy tắc tuần sau cho môn Toán');
@@ -365,14 +387,18 @@ function saveOfficialChange_(body){
  try{
   if(rule){if(ruleIdx>=0)ruleSheet.getRange(ruleIdx+2,1,1,TABLES.ppct_overrides.length).setValues([encode_('ppct_overrides',rule)]);
     else appendBatch_('ppct_overrides',[rule]);}
-  audit_({action:'SAVE',entityType:'changes',entityId:row.id,oldValue:JSON.stringify({change:old,rule:oldRule}),newValue:JSON.stringify({change:result,rule}),reason:String(body.reason||'').slice(0,2000)});
+  if(typeof SpreadsheetApp.flush==='function')SpreadsheetApp.flush();
+  const saved=read_('changes').find(x=>x.id===row.id);
+  assert_(saved&&saved.action===result.action&&saved.date===result.date&&saved.classId===result.classId&&String(saved.ppctId||'')===String(result.ppctId||'')&&(saved.completed===true||String(saved.completed).toLowerCase()==='true')===Boolean(result.completed),'Không đọc lại được điều chỉnh vừa lưu từ Google Sheets');
+  if(rule){const savedRule=read_('ppct_overrides').find(x=>x.id===rule.id);assert_(savedRule&&savedRule.fromDate===rule.fromDate,'Không đọc lại được quy tắc Toán từ Google Sheets');}
+  audit_({action:'SAVE',entityType:'changes',entityId:row.id,oldValue:JSON.stringify({change:old,rule:oldRule}),newValue:JSON.stringify({change:result,rule}),reason:(String(body.reason||'').slice(0,1900)+(reqId?' [req:'+reqId+']':'')).trim()});
  }catch(e){ // Best-effort rollback; copy existing Sheet before first migration.
   if(index>=0)sheet.getRange(index+2,1,1,TABLES.changes.length).setValues([encode_('changes',old)]);
   else{const j=read_('changes').findIndex(x=>x.id===row.id);if(j>=0)sheet.deleteRow(j+2);}
   if(rule){if(ruleIdx>=0)ruleSheet.getRange(ruleIdx+2,1,1,TABLES.ppct_overrides.length).setValues([encode_('ppct_overrides',oldRule)]);else{const j=read_('ppct_overrides').findIndex(x=>x.id===rule.id);if(j>=0)ruleSheet.deleteRow(j+2);}}
   throw e;
  }
- return {ok:true,message:'Đã lưu và ghi lịch sử thay đổi',updatedAt:result.updatedAt};
+ return {ok:true,verified:true,changeId:result.id,message:'Đã lưu, xác minh và ghi lịch sử thay đổi',updatedAt:result.updatedAt};
 }
 function undoOfficialChange_(body){
  const id=String(body.id||''),logs=read_('audit_log').filter(x=>x.entityType==='changes'&&x.entityId===id).reverse();
@@ -539,26 +565,46 @@ function mutateExtra_(body){
   if(pattern){
    extraAssertRevision_(pattern,body.expectedRevision);
    assert_(extraDate_(onDate)&&onDate>=pattern.fromDate&&(!pattern.toDate||onDate<=pattern.toDate),'Ngày sửa không thuộc chuỗi lịch');
+   const moved=base.date!==onDate||base.shift!==pattern.shift||Number(base.period)!==Number(pattern.period);
+   const targetDay=extraNumberDay_(base.date);
    if(action==='EDIT_ONCE'){
-    const id='EX16-O-'+pattern.id+'-'+onDate;
-    const old=sessions.find(x=>x.id===id)||sessions.find(x=>x.patternId===pattern.id&&x.date===onDate);
-    extraAssertRevision_(old||{revision:0},body.expectedOccurrenceRevision);
-    save('extra_sessions',{...base,id:old?.id||id,patternId:pattern.id,date:onDate,action:'EDIT',repeatRule:'once',revision:bump(old),requestId});
+    if(!moved){
+     const id='EX16-O-'+pattern.id+'-'+onDate;
+     const old=sessions.find(x=>x.id===id)||sessions.find(x=>x.patternId===pattern.id&&x.date===onDate);
+     extraAssertRevision_(old||{revision:0},body.expectedOccurrenceRevision);
+     save('extra_sessions',{...base,id:old?.id||id,patternId:pattern.id,date:onDate,action:'EDIT',repeatRule:'once',revision:bump(old),requestId});
+    }else{
+     extraAssertNoClash_(base,'','',base.date);
+     const cancelId='EX16-O-'+pattern.id+'-'+onDate;
+     const oldCancel=sessions.find(x=>x.id===cancelId)||sessions.find(x=>x.patternId===pattern.id&&x.date===onDate);
+     extraAssertRevision_(oldCancel||{revision:0},body.expectedOccurrenceRevision);
+     const cancelRow={...pattern,id:oldCancel?.id||cancelId,date:onDate,patternId:pattern.id,action:'CANCEL',completed:false,lessonNumber:Number(oldCancel?.lessonNumber||pattern.startLesson),revision:bump(oldCancel),updatedAt:new Date().toISOString(),requestId};
+     const movedId='EX16-S-'+requestId;
+     const movedRow={...base,id:movedId,patternId:'',action:'EDIT',repeatRule:'once',revision:1,requestId};
+     save('extra_sessions',cancelRow);
+     try{save('extra_sessions',movedRow);}catch(err){const sheet=SpreadsheetApp.getActiveSpreadsheet().getSheetByName('extra_sessions');if(oldCancel)extraUpsert_('extra_sessions',oldCancel);else{const ci=read_('extra_sessions').findIndex(x=>x.id===cancelRow.id);if(ci>=0)sheet.deleteRow(ci+2);}throw err;}
+     resultRow=movedRow;resultTable='extra_sessions';
+    }
    }else if(action==='EDIT_ALL'||onDate===pattern.fromDate){
-    save('extra_patterns',{...pattern,...base,id:pattern.id,day:pattern.day,fromDate:pattern.fromDate,toDate:pattern.toDate,
+    if(moved)extraAssertNoClash_(base,pattern.id,'',pattern.toDate);
+    const shiftedStart=(moved&&action==='EDIT_ALL')?(function(){const d=new Date(pattern.fromDate+'T12:00:00Z');const diff=targetDay-extraNumberDay_(pattern.fromDate);d.setUTCDate(d.getUTCDate()+diff);return Utilities.formatDate(d,'UTC','yyyy-MM-dd');})():(moved?base.date:pattern.fromDate);
+    save('extra_patterns',{...pattern,...base,id:pattern.id,day:moved?targetDay:pattern.day,fromDate:shiftedStart,toDate:pattern.toDate,
       startLesson:action==='EDIT_ALL'?Number(pattern.startLesson):base.lessonNumber,repeatRule:pattern.repeatRule||'weekly',revision:bump(pattern),requestId});
    }else{
+    if(moved)extraAssertNoClash_(base,pattern.id,'',pattern.toDate);
     const newId='EX16-P-'+requestId;
     const oldNext={...pattern,toDate:extraPreviousDate_(onDate),revision:bump(pattern),updatedAt:new Date().toISOString()};
-    const next=extraPattern_(base,{id:newId,toDate:pattern.toDate,repeatRule:pattern.repeatRule||'weekly',requestId});
+    const next=extraPattern_(base,{id:newId,fromDate:base.date,toDate:pattern.toDate,repeatRule:pattern.repeatRule||'weekly',requestId});
     // Write new pattern before truncating old: if an error occurs the catch restores it.
     let started=false;
     try{
      extraUpsert_('extra_patterns',next);started=true;
      save('extra_patterns',oldNext);
-     // Carry date-specific overrides forward to the new pattern segment.
-     for(const past of sessions.filter(x=>x.patternId===pattern.id&&x.date>=onDate)){
-      save('extra_sessions',{...past,patternId:newId,revision:bump(past),updatedAt:new Date().toISOString()});
+     // Carry date-specific overrides forward only when keeping the same day/slot.
+     if(!moved){
+      for(const past of sessions.filter(x=>x.patternId===pattern.id&&x.date>=onDate)){
+       save('extra_sessions',{...past,patternId:newId,revision:bump(past),updatedAt:new Date().toISOString()});
+      }
      }
      resultRow=next;resultTable='extra_patterns';
     }catch(err){
@@ -571,6 +617,8 @@ function mutateExtra_(body){
    assert_(oneoff,'Không tìm thấy suất cần sửa');
    extraAssertRevision_(oneoff,body.expectedRevision);
    assert_(action==='EDIT_ONCE','Suất chỉ một tuần không có chuỗi lịch để sửa toàn bộ');
+   const moved=base.date!==oneoff.date||base.shift!==oneoff.shift||Number(base.period)!==Number(oneoff.period);
+   if(moved)extraAssertNoClash_(base,'',oneoff.id,base.date);
    save('extra_sessions',{...oneoff,...base,id:oneoff.id,action:'EDIT',patternId:'',repeatRule:'once',revision:bump(oneoff),requestId});
   }
  }else if(action==='CANCEL_ONCE'||action==='STOP_FUTURE'||action==='DELETE_SERIES'||action==='DELETE_ONE'){
@@ -734,7 +782,11 @@ function mutateMainOnce_(body){
  const prev=changes.find(x=>x.id===id),index=changes.findIndex(x=>x.id===id);
  const targetDate=patch?extraIsoForDay_(from,patch.day):'';
  if(['ADD','COPY','REPLACE'].includes(op)&&prev){
-  assert_((prev.action==='MAIN_ADD_ONCE'||prev.action==='MAIN_REPLACE_ONCE')&&prev.classId===patch.classId&&prev.shift===patch.shift&&Number(prev.period)===patch.period,'Mã yêu cầu đã được dùng cho một thay đổi khác');
+  if(op==='REPLACE'){
+   assert_(prev.action==='MAIN_REPLACE_ONCE'&&prev.classId===patch.classId&&prev.moveDate===targetDate&&prev.moveShift===patch.shift&&Number(prev.movePeriod)===patch.period,'Mã yêu cầu đã được dùng cho một thay đổi khác');
+  }else{
+   assert_(prev.action==='MAIN_ADD_ONCE'&&prev.classId===patch.classId&&prev.shift===patch.shift&&Number(prev.period)===patch.period,'Mã yêu cầu đã được dùng cho một thay đổi khác');
+  }
   return {ok:true,verified:true,operation:op,scope:'one',changeId:id,fromDate:from,targetDate,alreadySaved:true};
  }
  const positions=mainOncePositions_(base,changes,from,active);
@@ -752,18 +804,24 @@ function mutateMainOnce_(body){
  const stamp=new Date().toISOString();
  const action=op==='DELETE'?(sourceOnce?.action==='MAIN_REPLACE_ONCE'?'MAIN_DELETE_ONCE':sourceOnce?'MAIN_VOID_ONCE':'MAIN_DELETE_ONCE'):(op==='REPLACE'?'MAIN_REPLACE_ONCE':sourceOnce&&op==='EDIT'?(sourceOnce.action==='MAIN_REPLACE_ONCE'?'MAIN_REPLACE_ONCE':'MAIN_ADD_ONCE'):(['ADD','COPY'].includes(op)?'MAIN_ADD_ONCE':'MAIN_EDIT_ONCE'));
  const oldDate=original?extraIsoForDay_(from,Number(original.day)):(sourceOnce?.date||targetDate);
- const row={id,date:action==='MAIN_ADD_ONCE'?targetDate:oldDate,shift:action==='MAIN_ADD_ONCE'?patch.shift:source.shift,period:action==='MAIN_ADD_ONCE'?patch.period:Number(source.period),action,classId:patch?.classId||source.classId,subject:patch?.subject||source.subject,stream:patch?patch.stream:(source?.stream||''),kind:'MAIN',notes:String(body.reason||'').slice(0,220),ppctId:'',completed:false,updatedAt:stamp,scope:'one',titleOverride:'',sourceSlotId:original?original.id:(sourceOnce?.sourceSlotId||sourceOnce?.id||''),moveDate:patch?targetDate:'',moveShift:patch?.shift||'',movePeriod:patch?.period||0};
+ const oldShift=original?original.shift:(sourceOnce?.moveShift||sourceOnce?.shift);
+ const oldPeriod=original?Number(original.period):Number(sourceOnce?.movePeriod||sourceOnce?.period);
+ const row={id,date:action==='MAIN_ADD_ONCE'?targetDate:oldDate,shift:action==='MAIN_ADD_ONCE'?patch.shift:oldShift,period:action==='MAIN_ADD_ONCE'?patch.period:oldPeriod,action,classId:patch?.classId||source.classId,subject:patch?.subject||source.subject,stream:patch?patch.stream:(source?.stream||''),kind:'MAIN',notes:String(body.reason||'').slice(0,220),ppctId:'',completed:false,updatedAt:stamp,scope:'one',titleOverride:'',sourceSlotId:original?original.id:(sourceOnce?.sourceSlotId||sourceOnce?.id||''),moveDate:patch?targetDate:'',moveShift:patch?.shift||'',movePeriod:patch?.period||0};
  validateBatch_('changes',[row]);
  const sheet=SpreadsheetApp.getActiveSpreadsheet().getSheetByName('changes');
+ const voidSourceOnce=(op==='REPLACE'&&sourceOnce)?{...sourceOnce,action:sourceOnce.action==='MAIN_REPLACE_ONCE'?'MAIN_DELETE_ONCE':'MAIN_VOID_ONCE',updatedAt:stamp}:null;
+ const sourceOnceIdx=voidSourceOnce?changes.findIndex(x=>x.id===sourceOnce.id):-1;
  try{
+  if(voidSourceOnce&&sourceOnceIdx>=0)sheet.getRange(sourceOnceIdx+2,1,1,TABLES.changes.length).setValues([encode_('changes',voidSourceOnce)]);
   if(index>=0)sheet.getRange(index+2,1,1,TABLES.changes.length).setValues([encode_('changes',row)]);
   else appendBatch_('changes',[row]);
-  SpreadsheetApp.flush();
+  if(typeof SpreadsheetApp.flush==='function')SpreadsheetApp.flush();
   const saved=read_('changes').find(x=>x.id===id);
-  assert_(saved&&saved.action===row.action&&saved.date===row.date&&saved.classId===row.classId&&saved.subject===row.subject&&saved.shift===row.shift&&Number(saved.period)===row.period,'Google Sheets chưa xác nhận điều chỉnh một tuần');
-  audit_({action:op+'_ONE_WEEK',entityType:'changes',entityId:id,oldValue:JSON.stringify(prev||null),newValue:JSON.stringify(saved),reason:String(body.reason||'').slice(0,2000)});
+  assert_(saved&&saved.action===row.action&&saved.date===row.date&&saved.classId===row.classId&&saved.subject===row.subject&&saved.shift===row.shift&&Number(saved.period)===row.period&&String(saved.moveDate||'')===String(row.moveDate||'')&&String(saved.moveShift||'')===String(row.moveShift||'')&&Number(saved.movePeriod||0)===Number(row.movePeriod||0)&&String(saved.stream||'')===String(row.stream||''),'Google Sheets chưa xác nhận điều chỉnh một tuần');
+  audit_({action:op+'_ONE_WEEK',entityType:'changes',entityId:id,oldValue:JSON.stringify(prev||sourceOnce||null),newValue:JSON.stringify(saved),reason:String(body.reason||'').slice(0,2000)});
   return {ok:true,verified:true,scope:'one',operation:op,fromDate:from,changeId:id,targetDate:targetDate||oldDate,message:'Đã xác minh điều chỉnh riêng tuần trên Google Sheets'};
  }catch(err){
+  if(voidSourceOnce&&sourceOnceIdx>=0)sheet.getRange(sourceOnceIdx+2,1,1,TABLES.changes.length).setValues([encode_('changes',sourceOnce)]);
   if(index>=0&&prev)sheet.getRange(index+2,1,1,TABLES.changes.length).setValues([encode_('changes',prev)]);
   else{const at=read_('changes').findIndex(x=>x.id===id);if(at>=0)sheet.deleteRow(at+2);}
   throw err;

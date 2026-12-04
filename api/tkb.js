@@ -3,7 +3,7 @@ export default async function handler(req,res){
  const session=sessionState(req);
  const deploymentCommit=String(process.env.VERCEL_GIT_COMMIT_SHA||'local').slice(0,8);
  if(req.method==='GET'&&req.query?.action==='version')
-  return json(res,200,{ok:true,apiVersion:API_VERSION,release:'v1.8.4',commit:deploymentCommit,
+  return json(res,200,{ok:true,apiVersion:API_VERSION,release:'v1.9.0',commit:deploymentCommit,
    note:'Thông tin phiên bản Vercel API; không chứa khóa hoặc dữ liệu cá nhân.'});
  if(req.method==='GET'&&req.query?.action==='session')
   return json(res,200,{ok:true,authenticated:session.authenticated,code:session.authenticated?'AUTHENTICATED':session.code,
@@ -34,7 +34,8 @@ export default async function handler(req,res){
    if(['reviseMainSchedule','mutateMainSchedule','replaceSlot','replaceVersion'].includes(body.op)&&parsed.ok===true&&parsed.verified!==true){
      return json(res,409,{ok:false,code:'VERSION_WRITE_NOT_VERIFIED',error:'Apps Script chưa xác nhận phiên bản thời khóa biểu mới',apiVersion:API_VERSION});
    }
-   if(['saveBaselineLesson','saveBaselineRevision'].includes(body.op)&&parsed.ok===true&&parsed.verified!==true)return json(res,409,{ok:false,code:'BASELINE_WRITE_NOT_VERIFIED',error:'Google Sheets chưa xác nhận mốc PPCT',apiVersion:API_VERSION});
+    if(['saveBaselineLesson','saveBaselineRevision'].includes(body.op)&&parsed.ok===true&&parsed.verified!==true)return json(res,409,{ok:false,code:'BASELINE_WRITE_NOT_VERIFIED',error:'Google Sheets chưa xác nhận mốc PPCT',apiVersion:API_VERSION});
+    if(body.op==='saveOfficialChange'&&parsed.ok===true&&parsed.verified!==true)return json(res,409,{ok:false,code:'OFFICIAL_WRITE_NOT_VERIFIED',error:'Google Sheets chưa xác nhận điều chỉnh tiết học',apiVersion:API_VERSION});
    if(body.op==='mutateExtra'&&parsed.ok===true&&parsed.verified!==true){
      return json(res,409,{ok:false,code:'WRITE_NOT_VERIFIED',stage:'apps-script',entityId:parsed.entityId||'',requestId:body.requestId,apiVersion:API_VERSION,
        error:'Máy chủ chưa xác minh bản ghi. Kiểm tra đồng bộ với requestId trước khi thử lại.'});

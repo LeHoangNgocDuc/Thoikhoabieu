@@ -6,7 +6,17 @@ export function parseDate(iso){return new Date(`${iso}T12:00:00`)}
 export function isoDate(d){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
 export function addDays(date,n){const d=parseDate(date);d.setDate(d.getDate()+n);return isoDate(d)}
 export function monday(date){const d=parseDate(date),day=d.getDay();return addDays(date,-((day+6)%7))}
-export function schoolWeek(date){
+export function vietnamDate(now=new Date()){
+ const dt=now instanceof Date?now:new Date(now);
+ const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(dt);
+ const o=Object.fromEntries(parts.filter(t=>t.type!=='literal').map(t=>[t.type,t.value]));
+ return `${o.year}-${o.month}-${o.day}`;
+}
+export function schoolWeek(date,schoolWeeks=null){
+ if(Array.isArray(schoolWeeks)&&schoolWeeks.length){
+  const found=schoolWeeks.find(w=>w&&String(w.fromDate||'')<=date&&date<=String(w.toDate||w.fromDate||''));
+  if(found)return Number(found.week)||0;
+ }
  const mon=monday(date), start=monday('2026-09-07');
  // The provided 2026-2027 PPCT skips the weeks beginning 11/01 and 08/02/2027.
  if(mon==='2027-01-11'||mon==='2027-02-08')return 0;
@@ -15,11 +25,24 @@ export function schoolWeek(date){
  if(mon>='2027-02-15')week-=1;
  return week;
 }
+export function currentSchoolWeekMonday(now=new Date(),state=null){
+ const today=vietnamDate(now);
+ if(Array.isArray(state?.school_weeks)&&state.school_weeks.length){
+  const found=state.school_weeks.find(w=>w&&String(w.fromDate||'')<=today&&today<=String(w.toDate||w.fromDate||''));
+  if(found?.fromDate)return monday(found.fromDate);
+ }
+ return monday(today);
+}
+export function resolveStartupWeek(state=null,now=new Date()){
+ const today=vietnamDate(now);
+ const weekStart=currentSchoolWeekMonday(now,state);
+ return {today,weekStart,weekNumber:schoolWeek(weekStart,state?.school_weeks),dayOfWeek:dayNumber(today),version:state?activeVersion(state,weekStart):null};
+}
 export function classById(state,id){return (state.classes||[]).find(c=>c.id===id)}
 // Google Sheets/App Script can serialize date and numeric cells differently from seed.json.
 // Normalize at the data boundary AND tolerate old deployments that return numeric fields as strings.
 export function normalizeSheetData(raw){
- const out={};for(const k of ['classes','versions','slots','ppct','baselines','baseline_revisions','changes','extra_sessions','extra_patterns','ppct_overrides','lesson_edits','audit_log'])out[k]=Array.isArray(raw?.[k])?raw[k].map(x=>({...x})):[];
+ const out={};for(const k of ['classes','versions','slots','ppct','baselines','baseline_revisions','changes','extra_sessions','extra_patterns','ppct_overrides','lesson_edits','audit_log','school_weeks'])out[k]=Array.isArray(raw?.[k])?raw[k].map(x=>({...x})):[];
  const toIso=v=>{
   if(!v)return '';
   const str=String(v).trim();
@@ -50,6 +73,7 @@ export function normalizeSheetData(raw){
  out.changes.forEach(x=>{x.date=toIso(x.date);x.moveDate=toIso(x.moveDate);x.movePeriod=x.movePeriod?Number(x.movePeriod):0;x.period=Number(x.period);x.completed=x.completed===true||String(x.completed).toLowerCase()==='true';x.scope=String(x.scope||'one');x.titleOverride=String(x.titleOverride||'');});
  out.ppct_overrides.forEach(x=>{x.fromDate=toIso(x.fromDate);x.toDate=toIso(x.toDate);x.pattern=parseStreamPattern(x.pattern);});
  out.lesson_edits.forEach(x=>{x.classId=String(x.classId||'');x.subject=String(x.subject||'');x.stream=String(x.stream||'');x.ppctId=String(x.ppctId||'');x.title=String(x.title||'');x.fromDate=toIso(x.fromDate);});
+ out.school_weeks.forEach(x=>{x.week=Number(x.week)||0;x.fromDate=toIso(x.fromDate);x.toDate=toIso(x.toDate);});
  out.extra_sessions.forEach(x=>{x.date=toIso(x.date);x.period=Number(x.period);x.shift=String(x.shift||'').trim().toUpperCase();x.groups=parseGroups(x.groups);x.completed=x.completed===true||String(x.completed).toLowerCase()==='true';x.lessonNumber=Number(x.lessonNumber)||0;x.patternId=String(x.patternId||'');x.action=String(x.action||'EDIT');x.classIds=parseGroups(x.classIds);x.customGroups=parseGroups(x.customGroups);x.repeatRule=x.repeatRule||'once';x.teachingStatus=x.teachingStatus|| (x.completed?'DONE':'PLANNED');x.revision=Number(x.revision)||0;});
  out.extra_patterns.forEach(x=>{x.day=Number(x.day);x.period=Number(x.period);x.fromDate=toIso(x.fromDate);x.toDate=toIso(x.toDate);x.shift=String(x.shift||'').trim().toUpperCase();x.groups=parseGroups(x.groups);x.startLesson=Number(x.startLesson)||1;x.active=x.active===true||String(x.active).toLowerCase()==='true';x.classIds=parseGroups(x.classIds);x.customGroups=parseGroups(x.customGroups);x.repeatRule=x.repeatRule||'weekly';x.teachingStatus=x.teachingStatus||'PLANNED';x.revision=Number(x.revision)||0;});
  return out;
@@ -110,10 +134,17 @@ export function isMainOnceSuperseded(change,version,week){
  const changedTime=Date.parse(String(change.updatedAt||''));
  return Number.isFinite(changedTime)?changedTime<versionTime: true;
 }
+export function isStructuralMainAction(action){
+ const a=String(action||'');
+ return a.startsWith('MAIN_')||a==='MOVE'||a==='ACK_MISSING';
+}
+export function findTeachingChange(changes,date,shift,period,sourceSlotId=''){
+ return (changes||[]).find(x=>x.kind!=='EXTRA'&&!isStructuralMainAction(x.action)&&x.action!=='CLEAR'&&x.date===date&&x.shift===shift&&Number(x.period)===Number(period)&&(!sourceSlotId||!x.sourceSlotId||x.sourceSlotId===sourceSlotId))||null;
+}
 export function scheduleForDate(state,date){
  const ver=activeVersion(state,date);
  const day=dayNumber(date);
- const base=ver&&schoolWeek(date)!==0?(state.slots||[]).filter(x=>String(x.versionId).trim()===String(ver.id).trim()&&Number(x.day)===day).map(s=>({...s,date,changeId:'',status:'PLANNED'})):[];
+ const base=ver&&schoolWeek(date,state?.school_weeks)!==0?(state.slots||[]).filter(x=>String(x.versionId).trim()===String(ver.id).trim()&&Number(x.day)===day).map(s=>({...s,date,changeId:'',status:'PLANNED'})):[];
  // One-week manual revisions are keyed by exact source ID so overlapping lessons remain independent.
  // They must not modify the immutable weekly base template or subsequent weeks.
  const once=(state.changes||[]).filter(ch=>ch.scope==='one'&&String(ch.date||'')>=monday(date)&&String(ch.date||'')<=addDays(monday(date),6)&&String(ch.action||'').startsWith('MAIN_')&&!isMainOnceSuperseded(ch,ver,monday(date)));
@@ -129,14 +160,15 @@ export function scheduleForDate(state,date){
    const sourceVersion=activeVersion(state,ch.date);
    const source=(state.slots||[]).find(x=>x.versionId===sourceVersion?.id&&x.id===ch.sourceSlotId);
    if(source)base.push({...source,id:ch.action==='MAIN_REPLACE_ONCE'?ch.id:source.id,date,day,shift:ch.moveShift,period:Number(ch.movePeriod),classId:ch.classId,subject:ch.subject,stream:ch.stream||'',changeId:ch.id,status:'PLANNED',oneTimeMain:true,scope:'one',originalSlotId:ch.action==='MAIN_REPLACE_ONCE'?'':source.id});
+   else if(ch.action==='MAIN_REPLACE_ONCE')base.push({id:ch.id,versionId:ver?.id||'',date,day,shift:ch.moveShift,period:Number(ch.movePeriod),classId:ch.classId,subject:ch.subject,stream:ch.stream||'',kind:'MAIN',changeId:ch.id,status:'PLANNED',notes:ch.notes||'',oneTimeMain:true,scope:'one',originalSlotId:''});
   }
  }
  // A MOVE selects an exact original slot id, not an arbitrary occupant of a conflicting cell.
  // Keep the original TKB version untouched: moving a single occurrence must not shift the following weeks.
  const sourceMoves=(state.changes||[]).filter(ch=>ch.action==='MOVE'&&ch.date===date);
  for(const mv of sourceMoves){const ix=base.findIndex(x=>x.id===mv.sourceSlotId);if(ix>=0)base.splice(ix,1);}
- for(const ch of (state.changes||[]).filter(x=>x.date===date&&x.action!=='MOVE')){
-  const index=base.findIndex(x=>x.shift===ch.shift&&Number(x.period)===Number(ch.period)&&(!ch.sourceSlotId||x.id===ch.sourceSlotId));
+ for(const ch of (state.changes||[]).filter(x=>x.date===date&&!isStructuralMainAction(x.action))){
+  const index=base.findIndex(x=>x.shift===ch.shift&&Number(x.period)===Number(ch.period)&&(!ch.sourceSlotId||x.id===ch.sourceSlotId||x.originalSlotId===ch.sourceSlotId));
   if(ch.action==='CLEAR')continue;
   if(ch.action==='OFF'||ch.action==='DONE'||ch.action==='EDIT'){
    if(index>=0){const was=base[index];base[index]={...was,...(ch.action==='EDIT'?{classId:ch.classId||was.classId,subject:ch.subject||was.subject,stream:ch.stream||was.stream}:{}),status:ch.action==='OFF'?'OFF':(ch.action==='DONE'||ch.completed)?'DONE':'PLANNED',notes:ch.notes||was.notes,ppctId:ch.ppctId||'',scope:ch.scope||'following',titleOverride:ch.titleOverride||'',changeId:ch.id};}
@@ -191,7 +223,7 @@ export function applyStreamAssignments(state,weekEvents){
  const groups=new Map();
  for(const e of weekEvents){
   if(e.subject!=='Toán'||e.kind!=='MAIN')continue;
-  const wk=schoolWeek(e.date),key=`${e.classId}|${wk}`;
+  const wk=schoolWeek(e.date,state?.school_weeks),key=`${e.classId}|${wk}`;
   if(!groups.has(key))groups.set(key,[]);groups.get(key).push(e);
  }
  for(const [key,events] of groups){
@@ -233,10 +265,18 @@ export function project(state,untilDate){
   revisionsByKey.get(key).push(r);
  }
  for(const revs of revisionsByKey.values())revs.sort((a,b)=>a.fromDate.localeCompare(b.fromDate));
+ const confirmedByKey=new Map();
+ for(const ch of state.changes||[]){
+  if(ch.kind==='EXTRA'||isStructuralMainAction(ch.action)||ch.action==='OFF'||ch.action==='CLEAR'||!ch.completed||!ch.ppctId)continue;
+  const key=`${ch.classId}|${ch.subject}|${ch.stream}`;
+  if(!confirmedByKey.has(key))confirmedByKey.set(key,[]);
+  confirmedByKey.get(key).push({ppctId:ch.ppctId,date:ch.date});
+ }
  for(const e of all){
   // Extra tutoring groups are not official curriculum lessons, even if a name matches a formal class.
   if(e.kind==='EXTRA'){e.ppct=null;continue;}
-  if(e.date<(baselines.find(b=>b.classId===e.classId&&b.subject===e.subject&&b.stream===e.stream)?.fromDate||'9999'))continue;
+  const baseRow=baselines.find(b=>b.classId===e.classId&&b.subject===e.subject&&b.stream===e.stream);
+  if(e.date<(baseRow?.fromDate||'9999'))continue;
   const cls=classById(state,e.classId);if(!cls)continue;
   const key=`${e.classId}|${e.subject}|${e.stream}`;
   // Apply each revision once at its effective week. Never rewind previous dates.
@@ -246,7 +286,14 @@ export function project(state,untilDate){
   let i=pointer.get(key);
   if(i===undefined){continue;}
   const initial=i;const match=e.ppctId?seq.findIndex(x=>x.id===e.ppctId):-1;
-  if(match>=0)i=match;
+  if(match>=0){
+   i=match;
+  }else if(e.status!=='OFF'&&e.status!=='DONE'){
+   // Protect confirmed future/later lessons when an earlier OFF is cancelled.
+   const activeFrom=active?.fromDate||baseRow?.fromDate||'';
+   const confirmedSet=new Set((confirmedByKey.get(key)||[]).filter(c=>c.date>=activeFrom&&c.date!==e.date).map(c=>c.ppctId));
+   while(i<seq.length&&confirmedSet.has(seq[i].id))i++;
+  }
   e.ppct=seq[i]||null;
   if(e.kind==='EXTRA'&&!e.ppctId){e.ppct=null;} // extra tutoring is independent of official PPCT
   if(e.titleOverride&&e.ppct)e.ppct={...e.ppct,title:e.titleOverride};
@@ -266,12 +313,12 @@ export function seedSanity(state){
 // explicitly confirmed teaching, and lessons whose outcome is still unknown.
 // The official timetable is not evidence a lesson actually took place.
 function weekPlanAt(state,classId,subject,stream,throughDate,seq){
- const teachingWeek=schoolWeek(throughDate);
+ const teachingWeek=schoolWeek(throughDate,state?.school_weeks);
  if(teachingWeek<1){
   // The two non-teaching weeks in the 2026-2027 calendar do not reset totals.
   let preceding=addDays(monday(throughDate),-7),previous=0;
   for(let i=0;i<54;i++,preceding=addDays(preceding,-7)){
-   const n=schoolWeek(preceding);if(n>0){previous=n;break;}
+   const n=schoolWeek(preceding,state?.school_weeks);if(n>0){previous=n;break;}
   }
   return {planned:seq.filter(p=>p.week<=previous).length,precision:'week',week:previous};
  }
@@ -294,7 +341,7 @@ function actualForProgress(state,classId,subject,stream,throughDate,baseline,seq
  const completed=new Set(seq.slice(0,prefix).map(p=>p.id));
  const knownIds=new Set(seq.map(p=>p.id));
  const doneChanges=(state.changes||[]).filter(c=>c.classId===classId&&c.subject===subject&&c.stream===stream&&
-    c.date>=start&&c.date<=throughDate&&c.completed===true&&c.action!=='OFF'&&c.action!=='CLEAR'&&c.kind!=='EXTRA');
+    c.date>=start&&c.date<=throughDate&&c.completed===true&&c.action!=='OFF'&&c.action!=='CLEAR'&&!isStructuralMainAction(c.action)&&c.kind!=='EXTRA');
  let unlinked=0;
  for(const ch of doneChanges){if(ch.ppctId&&knownIds.has(ch.ppctId))completed.add(ch.ppctId);else unlinked++;}
  // The baseline confirms lessons before fromDate, but NOT every appointment since
@@ -448,4 +495,91 @@ export function tutoringForRange(state,fromDate,toDate){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(fromDate)||!/^\d{4}-\d{2}-\d{2}$/.test(toDate)||toDate<fromDate)throw Error('Khoảng ngày không hợp lệ');
  const items=[];for(let wk=monday(fromDate);wk<=toDate;wk=addDays(wk,7))items.push(...tutoringForWeek(state,wk).filter(e=>e.date>=fromDate&&e.date<=toDate));
  return items;
+}
+/** Suggest the next uncompleted PPCT lesson for makeup / confirmation without double-counting. */
+export function suggestNextPpct(state,classId,subject,stream,asOfDate){
+ const cls=classById(state,classId);
+ if(!cls)return {lesson:null,index:-1,seq:[]};
+ const resolvedStream=subject==='Tin'?'TIN':(stream||'ĐS');
+ const seq=ppctSequence(state,cls.grade,subject,resolvedStream,classId);
+ if(!seq.length)return {lesson:null,index:-1,seq};
+ const refDate=asOfDate||vietnamDate();
+ const prog=progressAt(state,classId,subject,resolvedStream,refDate);
+ if(prog?.next){
+  const idx=seq.findIndex(p=>p.id===prog.next.id);
+  if(idx>=0)return {lesson:seq[idx],index:idx,seq};
+ }
+ const base=effectiveBaseline(state,classId,subject,resolvedStream,refDate);
+ const fallbackIdx=Math.max(0,Math.min(seq.length-1,Number(base?.nextIndex)||0));
+ return {lesson:seq[fallbackIdx]||null,index:seq[fallbackIdx]?fallbackIdx:-1,seq};
+}
+/** Latest official (imported/base) timetable version effective at a week start, ignoring manual patches if an official base exists. */
+export function referenceVersionForWeek(state,weekStart){
+ const d=monday(weekStart);
+ const candidates=[...(state.versions||[])].filter(v=>String(v.fromDate||'').slice(0,10)<=d).sort(compareVersions);
+ return candidates.find(v=>!String(v.id||'').startsWith('zzzz-TKB-'))||candidates[0]||null;
+}
+/** Detect missing official slots on the TKB for a week, strictly separated from OFF lessons and behind-schedule PPCT. */
+export function detectMissingLessons(state,weekStart){
+ const mon=monday(weekStart),end=addDays(mon,6);
+ const weekNum=schoolWeek(mon,state?.school_weeks);
+ if(weekNum<=0)return {week:0,weekStart:mon,missing:[],unacknowledgedCount:0,offLessons:[],totalMissing:0,totalExpected:0,totalScheduled:0};
+ const events=eventsForWeek(state,mon).filter(e=>e.kind!=='EXTRA');
+ const offLessons=events.filter(e=>e.status==='OFF');
+ const refVer=referenceVersionForWeek(state,mon);
+ const refSlots=refVer?(state.slots||[]).filter(s=>String(s.versionId).trim()===String(refVer.id).trim()):[];
+ const missing=[];
+ let totalExpected=0,totalScheduled=0;
+ for(const cls of state.classes||[]){
+  for(const subject of cls.subjects||[]){
+   const plannedRef=refSlots.filter(s=>s.classId===cls.id&&s.subject===subject);
+   const expectedCount=plannedRef.length||ppctSequence(state,cls.grade,subject,subject==='Tin'?'TIN':'ĐS').filter(p=>p.week===weekNum).length+(subject==='Toán'?ppctSequence(state,cls.grade,subject,'HH').filter(p=>p.week===weekNum).length:0);
+   const scheduledMain=events.filter(e=>e.kind==='MAIN'&&e.classId===cls.id&&e.subject===subject);
+   totalExpected+=expectedCount;
+   totalScheduled+=scheduledMain.length;
+   if(scheduledMain.length<expectedCount){
+    const missingCount=expectedCount-scheduledMain.length;
+    const usedKeys=scheduledMain.map(e=>`${dayNumber(e.date)}|${e.shift}|${Number(e.period)}`);
+    const missingPositions=[];
+    for(const rs of plannedRef){
+     const key=`${Number(rs.day)}|${rs.shift}|${Number(rs.period)}`;
+     const foundAt=usedKeys.indexOf(key);
+     if(foundAt>=0)usedKeys.splice(foundAt,1);
+     else missingPositions.push({day:Number(rs.day),date:addDays(mon,Number(rs.day)-2),shift:rs.shift,period:Number(rs.period),slotId:rs.id});
+    }
+    const ack=(state.changes||[]).find(c=>c.action==='ACK_MISSING'&&c.classId===cls.id&&c.subject===subject&&c.date>=mon&&c.date<=end);
+    missing.push({
+     classId:cls.id,className:cls.name,subject,week:weekNum,
+     expected:expectedCount,actual:scheduledMain.length,missingCount,
+     missingPositions,acknowledged:Boolean(ack),ackId:ack?.id||'',ackNote:ack?.notes||'',
+     message:`Tuần ${weekNum} thiếu ${missingCount} tiết ${subject} lớp ${cls.name}.`
+    });
+   }
+  }
+ }
+ return {
+  week:weekNum,weekStart:mon,missing,
+  unacknowledgedCount:missing.filter(m=>!m.acknowledged).length,
+  offLessons,
+  totalMissing:missing.reduce((sum,m)=>sum+m.missingCount,0),
+  totalExpected,totalScheduled
+ };
+}
+/** Check an imported/draft slot list for missing expected class/subject quotas before saving. */
+export function detectMissingLessonsForDraft(state,slots,fromDate){
+ const mon=monday(fromDate||vietnamDate()),weekNum=schoolWeek(mon,state?.school_weeks);
+ const refVer=referenceVersionForWeek(state,mon);
+ const refSlots=refVer?(state.slots||[]).filter(s=>String(s.versionId).trim()===String(refVer.id).trim()):[];
+ const missing=[];
+ for(const cls of state.classes||[]){
+  for(const subject of cls.subjects||[]){
+   const plannedRef=refSlots.filter(s=>s.classId===cls.id&&s.subject===subject);
+   const expectedCount=plannedRef.length||(subject==='Toán'?4:1);
+   const actual=(slots||[]).filter(s=>s.classId===cls.id&&s.subject===subject);
+   if(actual.length<expectedCount){
+    missing.push({classId:cls.id,className:cls.name,subject,week:weekNum,expected:expectedCount,actual:actual.length,missingCount:expectedCount-actual.length,message:`Bản nháp thiếu ${expectedCount-actual.length} tiết ${subject} lớp ${cls.name}.`});
+   }
+  }
+ }
+ return missing;
 }
