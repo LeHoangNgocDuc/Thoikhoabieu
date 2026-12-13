@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 const gs=fs.readFileSync(new URL('../gas/Code.gs',import.meta.url),'utf8');
-const seed=JSON.parse(fs.readFileSync(new URL('../public/seed.json',import.meta.url),'utf8'));
+const seed=JSON.parse(fs.readFileSync(new URL('./fixtures/seed-v4.json',import.meta.url),'utf8'));
 function mock(){
  const tables={classes:structuredClone(seed.classes),ppct:structuredClone(seed.ppct),changes:[],ppct_overrides:[],audit_log:[]};
  const ctxt={JSON,Date,String,Number,Array,Math,RegExp,Object,Set,Utilities:{getUuid:()=>`id-${tables.audit_log.length+1}`}};

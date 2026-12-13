@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {eventsForWeek,progressAt,ppctSequence,effectiveBaseline,normalizeSheetData} from '../src/core.js';
-const seed=JSON.parse(fs.readFileSync(new URL('../public/seed.json',import.meta.url),'utf8'));
+const seed=JSON.parse(fs.readFileSync(new URL('./fixtures/seed-v4.json',import.meta.url),'utf8'));
 const gas=fs.readFileSync(new URL('../gas/Code.gs',import.meta.url),'utf8');
 const baseline=()=>structuredClone(seed.baselines.find(x=>x.classId==='9F43'&&x.stream==='ĐS'));
 function fixture(){

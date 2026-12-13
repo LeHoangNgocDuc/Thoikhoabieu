@@ -29,7 +29,7 @@ test('all 18 lessons have expected shift, classes and no duplication',()=>{
 });
 
 test('corrected local seed has 18 official lessons and zero weekly conflicts',()=>{
- const seed=JSON.parse(readFileSync(new URL('../public/seed.json',import.meta.url),'utf8'));
+ const seed=JSON.parse(readFileSync(new URL('./fixtures/seed-v4.json',import.meta.url),'utf8'));
  const official=eventsForWeek(seed,'2026-11-09').filter(e=>e.kind!=='EXTRA');
  assert.equal(official.length,18);
  assert.equal(conflicts(official).length,0);

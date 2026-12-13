@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {normalizeSheetData,progressAt,progressSummary,ppctSequence,eventsForWeek,schoolWeek} from '../src/core.js';
-const seed=JSON.parse(fs.readFileSync(new URL('../public/seed.json',import.meta.url),'utf8'));
+const seed=JSON.parse(fs.readFileSync(new URL('./fixtures/seed-v4.json',import.meta.url),'utf8'));
 const fresh=()=>normalizeSheetData(structuredClone(seed));
 const baseline=(d,classId,stream,subject='Toán')=>d.baselines.find(b=>b.classId===classId&&b.stream===stream&&b.subject===subject);
 

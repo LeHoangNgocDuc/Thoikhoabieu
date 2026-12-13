@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {progressAt,progressSummary,mathStreamPattern,eventsForWeek,ppctSequence,normalizeSheetData} from '../src/core.js';
-const seed=JSON.parse(fs.readFileSync(new URL('../public/seed.json',import.meta.url),'utf8'));
+const seed=JSON.parse(fs.readFileSync(new URL('./fixtures/seed-v4.json',import.meta.url),'utf8'));
 const state=()=>normalizeSheetData(structuredClone(seed));
 test('V1.5 unconfirmed baselines never fabricate actual counts or pace',()=>{
  const data=state();const r=progressAt(data,'9F43','Toán','ĐS','2026-11-15');

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import {EXTRA_CLASSES,addDays,eventsForWeek,conflicts,activeVersion,tutoringForRange,tutoringForWeek,normalizeSheetData,progressAt,applyStreamAssignments,previewMainOnce,previewMainRevision} from '../src/core.js';
 import {extractTeacherScheduleFromSheets} from '../src/importExcel.js';
-const seed=JSON.parse(fs.readFileSync(new URL('../public/seed.json',import.meta.url),'utf8'));
+const seed=JSON.parse(fs.readFileSync(new URL('./fixtures/seed-v4.json',import.meta.url),'utf8'));
 const books=JSON.parse(fs.readFileSync(new URL('./fixtures/teacher-workbooks.json',import.meta.url),'utf8'));
 const sheets=books.map(x=>x.sheets.map(s=>({...s,rows:Object.entries(s.rows).reduce((a,[r,v])=>(a[Number(r)]=v,a),[])})));
 function mockedGAS(){

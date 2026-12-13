@@ -12,7 +12,7 @@ import {
 import {createCookie} from '../api/_auth.js';
 import tkbHandler from '../api/tkb.js';
 
-const seed=JSON.parse(fs.readFileSync(new URL('../public/seed.json',import.meta.url),'utf8'));
+const seed=JSON.parse(fs.readFileSync(new URL('./fixtures/seed-v4.json',import.meta.url),'utf8'));
 const gasSource=fs.readFileSync(new URL('../gas/Code.gs',import.meta.url),'utf8');
 const rootGasSource=fs.readFileSync(new URL('../Code.gs',import.meta.url),'utf8');
 const mainJsSource=fs.readFileSync(new URL('../src/main.js',import.meta.url),'utf8');

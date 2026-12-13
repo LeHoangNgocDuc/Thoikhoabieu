@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {normalizeSheetData,previewMainRevision,eventsForWeek,conflicts,activeVersion,tutoringForWeek} from '../src/core.js';
-const seed=JSON.parse(fs.readFileSync(new URL('../public/seed.json',import.meta.url),'utf8'));
+const seed=JSON.parse(fs.readFileSync(new URL('./fixtures/seed-v4.json',import.meta.url),'utf8'));
 // Legacy regression fixture intentionally reproduces the historical Thursday
 // conflict. The production seed/real 2026-11-09 timetable is already corrected.
 { const slot=seed.slots.find(x=>x.id==='S-9-9'); if(slot){slot.day=5;slot.period=3;} }

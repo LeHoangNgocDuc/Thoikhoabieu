@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import crypto from 'node:crypto';
 import {normalizeSheetData,tutoringForWeek,eventsForWeek,extraSlotOverlap} from '../src/core.js';
 const gas=fs.readFileSync(new URL('../gas/Code.gs',import.meta.url),'utf8');
-const seed=JSON.parse(fs.readFileSync(new URL('../public/seed.json',import.meta.url),'utf8'));
+const seed=JSON.parse(fs.readFileSync(new URL('./fixtures/seed-v4.json',import.meta.url),'utf8'));
 function backend(){
  const tables={...Object.fromEntries(['extra_sessions','extra_patterns','extra_requests','audit_log'].map(k=>[k,[]])),classes:structuredClone(seed.classes),slots:structuredClone(seed.slots),versions:structuredClone(seed.versions),ppct:structuredClone(seed.ppct)};
  const ctx={JSON,Date,String,Number,Array,Math,RegExp,Object,Set,
